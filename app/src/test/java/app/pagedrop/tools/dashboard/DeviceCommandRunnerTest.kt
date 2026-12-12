@@ -14,8 +14,14 @@ class DeviceCommandRunnerTest {
         assertTrue(ids.contains("fix_stuck_1pct"))
         assertTrue(ids.contains("fix_corrupt_thumbnails"))
         assertTrue(ids.contains("restart_framework"))
-        assertTrue(ids.contains("fix_whispernet_sync"))
         assertTrue(ids.contains("fix_jailbreak"))
+    }
+
+    @Test
+    fun repairRecipes_noLongerOfferWhisperSyncFix() {
+        // Removed: it deleted the keystore and touched Amazon sync services, which a KOReader setup doesn't need.
+        assertFalse(DeviceCommandRunner.repairRecipes.any { it.id == "fix_whispernet_sync" })
+        assertFalse(DeviceCommandRunner.repairRecipes.any { "keystore" in it.command })
     }
 
     @Test

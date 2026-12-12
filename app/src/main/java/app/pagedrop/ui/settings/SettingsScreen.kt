@@ -115,7 +115,7 @@ fun SettingsScreen(
             HairlineCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(vertical = 8.dp, horizontal = 16.dp).selectableGroup()) {
                     Text(
-                        "For EPUB, PDF and text files. Kindle formats are always sent as is.",
+                        "For EPUB, PDF and text files. Kindle formats (MOBI, AZW3) are always sent as is.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
@@ -123,14 +123,14 @@ fun SettingsScreen(
                     SendFormatRow(
                         selected = sendFormat == SendFormatSetting.CONVERT,
                         onClick = { viewModel.updateSendFormat(SendFormatSetting.CONVERT) },
-                        title = "Convert to Kindle format",
-                        note = "Shows on the Kindle home screen and in KOReader.",
+                        title = "Convert to Kindle format (MOBI)",
+                        note = "For reading in the Kindle’s own reader, from the home screen. Opens in KOReader too.",
                     )
                     SendFormatRow(
                         selected = sendFormat == SendFormatSetting.KEEP_ORIGINAL,
                         onClick = { viewModel.updateSendFormat(SendFormatSetting.KEEP_ORIGINAL) },
                         title = "Keep the original format",
-                        note = "Sent as added. Formats the Kindle can’t open go to KOReader only.",
+                        note = "Best if you read in KOReader: EPUB stays EPUB. Formats the Kindle’s own reader can’t open go to KOReader only.",
                     )
                 }
             }

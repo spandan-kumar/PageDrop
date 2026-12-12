@@ -132,7 +132,8 @@ class DiscoverViewModelTest {
         Dispatchers.resetMain()
     }
 
-    private val sendFormat = SendFormatSettings(NullSharedPreferences())
+    // These tests were written for the convert default; tests about keeping files set KEEP_ORIGINAL themselves.
+    private val sendFormat = SendFormatSettings(NullSharedPreferences()).apply { set(SendFormatSetting.CONVERT) }
 
     private fun vm(repo: FakeRepo = FakeRepo()) =
         DiscoverViewModel(finder, fetcher, repo, recent, sendFormat).also { created += it }

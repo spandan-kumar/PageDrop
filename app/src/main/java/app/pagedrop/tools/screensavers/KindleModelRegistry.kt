@@ -27,5 +27,5 @@ object KindleModelRegistry {
         KindleModel("Kindle DX (2009)", 824, 1200, 150),
     )
 
-    fun defaultModel(): KindleModel = models[0]
+    // No default: PageDrop can't tell which Kindle is connected, so the user picks one before anything is resized.
 }

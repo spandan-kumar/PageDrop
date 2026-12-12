@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 
 /** Stateless Kindle address / port / login fields shared by first-run setup and Connection settings. */
@@ -70,7 +71,15 @@ fun ConnectionFields(
                         }
                     },
                     shape = SegmentedButtonDefaults.itemShape(index, options.size, MaterialTheme.shapes.small),
-                    label = { Text(label, maxLines = 1, style = MaterialTheme.typography.labelSmall) }
+                    // Up to two lines, so large font sizes wrap instead of clipping "KOReader SSH 2222".
+                    label = {
+                        Text(
+                            label,
+                            maxLines = 2,
+                            style = MaterialTheme.typography.labelSmall,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
                 )
             }
         }

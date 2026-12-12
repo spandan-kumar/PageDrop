@@ -1,6 +1,6 @@
 package app.pagedrop.share
 
-import android.app.Application
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.util.Log
@@ -11,72 +11,61 @@ import app.pagedrop.data.SendFormatDecision
 import app.pagedrop.data.SendFormatSetting
 import app.pagedrop.data.SendPlan
 import app.pagedrop.data.local.database.Book
-import app.pagedrop.server.PageDropApiClient
-import app.pagedrop.tools.articles.ArticleExtractor
-import app.pagedrop.tools.articles.ArticleMobiConverter
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import app.pagedrop.security.SafeFiles
 
 object ShareHandler {
     private const val TAG = "ShareHandler"
 
-    data class ShareResult(
-        val successCount: Int,
-        val errors: List<String>
-    )
+    /** What a SEND / SEND_MULTIPLE / VIEW intent carries, and so which screen deals with it. */
+    sealed interface Share {
+        /** One file: the Add book sheet. */
+        data class File(val uri: Uri) : Share
 
-    suspend fun processSendIntent(
-        intent: Intent,
-        application: Application,
-        bookRepository: BookRepository,
-        pageDropApiClient: PageDropApiClient? = null,
-        sendFormat: SendFormatSetting = SendFormatSetting.CONVERT,
-    ): ShareResult = withContext(Dispatchers.IO) {
-        val errors = mutableListOf<String>()
-        var successCount = 0
+        /** Several files: added to the library, then "Send N books to your Kindle?". */
+        data class Files(val uris: List<Uri>) : Share
 
-        try {
-            val uris = extractUris(intent)
+        /** A web link: Send article, with the link filled in. */
+        data class Link(val url: String) : Share
 
-            if (uris.isEmpty()) {
-                intent.getStringExtra(Intent.EXTRA_TEXT)?.let { text ->
-                    val firstUrl = text.trim().split("\\s+".toRegex()).firstOrNull { it.startsWith("http") }
-                    if (firstUrl != null) {
-                        val ok = handleSharedUrl(firstUrl, application, bookRepository, pageDropApiClient)
-                        if (ok) successCount++ else errors.add("Failed to process URL")
-                    } else {
-                        val ok = handleSharedText(text, application, bookRepository)
-                        if (ok) successCount++ else errors.add("Failed to save text")
-                    }
-                }
-            } else {
-                uris.forEach { uri ->
-                    try {
-                        val ok = handleSharedFile(uri, application, bookRepository, sendFormat)
-                        if (ok) successCount++ else errors.add("Failed: ${uri.lastPathSegment}")
-                    } catch (e: Exception) {
-                        Log.e(TAG, "Shared file failed: ${e.javaClass.simpleName}")
-                        errors.add("${uri.lastPathSegment}: ${e.localizedMessage ?: "Unknown error"}")
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Share processing failed", e)
-            errors.add(e.localizedMessage ?: "Processing failed")
-        }
-
-        ShareResult(successCount = successCount, errors = errors)
+        /** Other text: saved as a note. */
+        data class Text(val text: String) : Share
     }
 
     /**
-     * The one file a SEND/VIEW intent carries, or null for several files, text/URL shares
-     * and anything that is not a content URI. Those keep the silent add flow.
+     * @property books the books now in the library, in the order they were shared.
+     * @property errors one plain sentence per file that couldn't be added, naming the file.
      */
-    fun singleSharedFile(intent: Intent): Uri? {
-        if (intent.action == Intent.ACTION_SEND_MULTIPLE) return null
-        return extractUris(intent).singleOrNull()
+    data class ShareResult(
+        val books: List<Book>,
+        val errors: List<String>,
+    ) {
+        val successCount: Int get() = books.size
     }
+
+    /** What [intent] shares, or null when it isn't a share PageDrop handles. */
+    fun classify(intent: Intent): Share? {
+        val action = intent.action
+        if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE && action != Intent.ACTION_VIEW) return null
+        return classify(extractUris(intent), intent.getStringExtra(Intent.EXTRA_TEXT))
+    }
+
+    /** Files win over text; one file opens the Add book sheet even when it came as SEND_MULTIPLE. */
+    internal fun classify(uris: List<Uri>, text: String?): Share? = when {
+        uris.size == 1 -> Share.File(uris.single())
+        uris.size > 1 -> Share.Files(uris)
+        text.isNullOrBlank() -> null
+        else -> firstWebLink(text)?.let { Share.Link(it) } ?: Share.Text(text)
+    }
+
+    /** The first http(s) link in shared text ("Great read https://… via @app"), or null. */
+    internal fun firstWebLink(text: String): String? =
+        text.trim().split(Regex("\\s+"))
+            .map { it.trim('<', '>', '(', ')', '"', '\'') }
+            .firstOrNull { it.startsWith("https://", ignoreCase = true) || it.startsWith("http://", ignoreCase = true) }
 
     /**
      * Only content:// URIs are taken from share intents. MainActivity is exported, so any app can send it a
@@ -87,14 +76,13 @@ object ShareHandler {
 
     private fun extractUris(intent: Intent): List<Uri> {
         val uris = mutableListOf<Uri>()
-        intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?.let { uris.add(it) }
         if (intent.action == Intent.ACTION_SEND_MULTIPLE) {
             intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.let { uris.addAll(it) }
+        } else {
+            intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?.let { uris.add(it) }
         }
-        if (intent.clipData != null) {
-            for (i in 0 until intent.clipData!!.itemCount) {
-                intent.clipData!!.getItemAt(i).uri?.let { uris.add(it) }
-            }
+        intent.clipData?.let { clip ->
+            for (i in 0 until clip.itemCount) clip.getItemAt(i).uri?.let { uris.add(it) }
         }
         intent.data?.let { uris.add(it) }
         val accepted = uris.distinct().filter(::isAcceptedShareUri)
@@ -106,104 +94,122 @@ object ShareHandler {
     internal fun shouldConvertShared(format: String, setting: SendFormatSetting): Boolean =
         SendFormatDecision.decide(format, setting, null) != SendPlan.KeepOriginal
 
-    private suspend fun handleSharedFile(
-        uri: Uri,
-        application: Application,
+    /** Adds every shared file to the library (none is sent here). Failures name the file and say why in plain words. */
+    suspend fun addSharedFiles(
+        uris: List<Uri>,
+        context: Context,
         bookRepository: BookRepository,
         sendFormat: SendFormatSetting,
-    ): Boolean {
-        val displayName = getDisplayName(application, uri)
-        val format = DefaultBookRepository.detectFormat(displayName ?: "")
-        if (shouldConvertShared(format, sendFormat)) {
-            bookRepository.convertAndAddBook(application, uri)
-        } else {
-            bookRepository.addBook(application, uri)
+    ): ShareResult = withContext(Dispatchers.IO) {
+        val books = mutableListOf<Book>()
+        val errors = mutableListOf<String>()
+        uris.forEach { uri ->
+            val name = displayName(context, uri)
+            try {
+                val format = DefaultBookRepository.detectFormat(name.orEmpty())
+                books += if (shouldConvertShared(format, sendFormat)) {
+                    bookRepository.convertAndAddBook(context, uri)
+                } else {
+                    bookRepository.addBook(context, uri)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Shared file failed: ${e.javaClass.simpleName}")
+                errors += failureMessage(name, e)
+            }
         }
-        return true
+        ShareResult(books, errors)
     }
 
-    private suspend fun handleSharedUrl(
-        url: String,
-        application: Application,
-        bookRepository: BookRepository,
-        pageDropApiClient: PageDropApiClient?
-    ): Boolean {
-        if (pageDropApiClient?.isAvailable == true) {
-            val articlesDir = File(application.filesDir, "articles")
-            articlesDir.mkdirs()
-            // Null when the user kept conversion on the phone: nothing is sent, fall through to local extraction.
-            val prepared = pageDropApiClient.convertArticleWithConsent(url, articlesDir)
-            if (prepared != null) {
-                bookRepository.addBookFromFile(
-                    Book(
-                        title = prepared.title,
-                        author = prepared.author,
-                        fileName = prepared.file.name,
-                        filePath = prepared.file.absolutePath,
-                        format = prepared.format,
-                        fileSize = prepared.file.length(),
-                        coverPath = prepared.coverFile?.absolutePath
-                    )
+    /**
+     * Copies every shared file into the app's cache, byte for byte, while the sharing app's permission to read it
+     * still lasts (it can end as soon as PageDrop's window closes). Converting and adding then work from the copies.
+     */
+    suspend fun copyToCache(context: Context, uris: List<Uri>): SharedCopies = withContext(Dispatchers.IO) {
+        val dir = File(context.cacheDir, "shared/${java.util.UUID.randomUUID()}").apply { mkdirs() }
+        val copies = mutableListOf<Uri>()
+        val errors = mutableListOf<String>()
+        uris.forEach { uri ->
+            val name = displayName(context, uri)
+            try {
+                val target = SafeFiles.uniqueChild(dir, DefaultBookRepository.safeStoredFileName(name))
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    target.outputStream().use { input.copyTo(it) }
+                } ?: throw java.io.FileNotFoundException("Could not open the shared file")
+                copies += Uri.fromFile(target)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Shared file copy failed: ${e.javaClass.simpleName}")
+                errors += failureMessage(name, e)
+            }
+        }
+        SharedCopies(copies, errors, dir)
+    }
+
+    /** Saves shared text as a note in Kindle format. Returns null when it couldn't be made. */
+    suspend fun addSharedText(text: String, context: Context, bookRepository: BookRepository): Book? =
+        withContext(Dispatchers.IO) {
+            val textsDir = File(context.filesDir, "texts").apply { mkdirs() }
+            val txtFile = File(textsDir, "shared_${System.currentTimeMillis()}.txt")
+            try {
+                txtFile.writeText(text, Charsets.UTF_8)
+                val mobiFile = File(textsDir, "${txtFile.nameWithoutExtension}.mobi")
+                val result = BookConverter.convertToMobi(context, txtFile, mobiFile)
+                if (!result.success) return@withContext null
+                val book = Book(
+                    title = noteTitle(text),
+                    author = "Unknown Author",
+                    fileName = mobiFile.name,
+                    filePath = mobiFile.absolutePath,
+                    format = "MOBI",
+                    fileSize = mobiFile.length()
                 )
-                return true
+                book.copy(uid = bookRepository.addBookFromFile(book).toInt())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Shared text failed: ${e.javaClass.simpleName}")
+                null
+            } finally {
+                txtFile.delete()
             }
         }
 
-        val extractResult = ArticleExtractor.extract(url)
-        if (extractResult.isFailure) return false
-        val article = extractResult.getOrThrow()
-        val articlesDir = File(application.filesDir, "articles")
-        articlesDir.mkdirs()
-        val safeName = article.title.replace(Regex("[^a-zA-Z0-9\\s-]"), "").trim().take(50).ifBlank { "article" }
-        val mobiFile = File(articlesDir, "${safeName}.mobi")
-        if (!ArticleMobiConverter.convertArticleToMobi(article, mobiFile)) return false
-        bookRepository.addBookFromFile(
-            Book(
-                title = article.title,
-                author = article.author ?: (article.siteName ?: "Unknown Author"),
-                fileName = mobiFile.name,
-                filePath = mobiFile.absolutePath,
-                format = "MOBI",
-                fileSize = mobiFile.length()
-            )
-        )
-        return true
+    /** "Shared note" or the note's first words, so several notes can be told apart on the Kindle. */
+    internal fun noteTitle(text: String): String {
+        val firstLine = text.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: return "Shared note"
+        return if (firstLine.length <= 40) firstLine else firstLine.take(40).substringBeforeLast(' ').ifBlank { firstLine.take(40) } + "…"
     }
 
-    private suspend fun handleSharedText(
-        text: String,
-        application: Application,
-        bookRepository: BookRepository
-    ): Boolean {
-        val textsDir = File(application.filesDir, "texts")
-        textsDir.mkdirs()
-        val txtFile = File(textsDir, "shared_${System.currentTimeMillis()}.txt")
-        txtFile.writeText(text, Charsets.UTF_8)
-        val baseName = txtFile.nameWithoutExtension
-        val mobiFile = File(textsDir, "$baseName.mobi")
-        val result = BookConverter.convertToMobi(application, txtFile, mobiFile)
-        txtFile.delete()
-        if (!result.success) return false
-        bookRepository.addBookFromFile(
-            Book(
-                title = "Shared Note",
-                author = "Unknown Author",
-                fileName = mobiFile.name,
-                filePath = mobiFile.absolutePath,
-                format = "MOBI",
-                fileSize = mobiFile.length()
-            )
-        )
-        return true
+    /** "Name.epub: reason" in plain words, never the raw exception or a content:// id. */
+    internal fun failureMessage(displayName: String?, error: Throwable?): String {
+        val name = displayName?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "A shared file"
+        val reason = when {
+            error is java.io.FileNotFoundException || error is SecurityException ->
+                "PageDrop couldn't open it. Try sharing it again."
+            error?.message?.contains("cannot be converted", ignoreCase = true) == true ->
+                "PageDrop can't convert this kind of file. Add it on its own and keep it as is."
+            error?.message?.contains("timed out", ignoreCase = true) == true ->
+                "Converting it took too long. Add it on its own and keep it as is."
+            error is java.io.IOException -> "PageDrop couldn't copy it. Check the phone has free space."
+            else -> "PageDrop couldn't add it."
+        }
+        return "$name: $reason"
     }
 
-    private fun getDisplayName(context: android.content.Context, uri: Uri): String? {
-        context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) {
+    private fun displayName(context: Context, uri: Uri): String? = try {
+        val name = if (uri.scheme == "file") {
+            uri.lastPathSegment // PageDrop's own cache copy, already named after the shared file
+        } else {
+            context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
                 val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
-                if (idx >= 0) return cursor.getString(idx)
+                if (idx >= 0 && cursor.moveToFirst()) cursor.getString(idx) else null
             }
         }
-        return uri.lastPathSegment
+        name?.let { DefaultBookRepository.withExtensionFromMime(it, context.contentResolver.getType(uri)) }
+    } catch (e: Exception) {
+        null
     }
 }

@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import app.pagedrop.data.KindleSettings
 import app.pagedrop.tools.sync.KoreaderSyncBroker
 import app.pagedrop.tools.sync.KoreaderSyncResult
+import app.pagedrop.ui.tools.ExtrasErrors
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -30,35 +31,30 @@ class SyncViewModel @Inject constructor(
     fun scanSdrFolders() {
         viewModelScope.launch {
             _state.update { it.copy(isScanning = true, error = null) }
-            try {
-                val result = KoreaderSyncBroker.scanSdrFolders(
+            if (!kindleSettings.isConfigured) {
+                _state.update { it.copy(isScanning = false, error = ExtrasErrors.NO_KINDLE) }
+                return@launch
+            }
+            val result = try {
+                KoreaderSyncBroker.scanSdrFolders(
                     host = kindleSettings.host,
                     port = kindleSettings.port,
                     user = kindleSettings.username,
                     pass = kindleSettings.password
                 )
-                if (result.isSuccess) {
-                    _state.update {
-                        it.copy(
-                            isScanning = false,
-                            results = result.getOrDefault(emptyList())
-                        )
-                    }
-                } else {
-                    _state.update {
-                        it.copy(
-                            isScanning = false,
-                            error = result.exceptionOrNull()?.localizedMessage ?: "Scan failed"
-                        )
-                    }
-                }
             } catch (e: Exception) {
-                _state.update {
-                    it.copy(
-                        isScanning = false,
-                        error = e.localizedMessage ?: "Scan failed"
-                    )
-                }
+                Result.failure(e)
+            }
+            _state.update {
+                result.fold(
+                    onSuccess = { list -> it.copy(isScanning = false, results = list) },
+                    onFailure = { e ->
+                        it.copy(
+                            isScanning = false,
+                            error = ExtrasErrors.kindle(e, kindleSettings.port, "Couldn't read highlights from the Kindle")
+                        )
+                    }
+                )
             }
         }
     }

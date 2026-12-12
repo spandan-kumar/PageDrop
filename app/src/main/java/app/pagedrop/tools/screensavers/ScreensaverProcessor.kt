@@ -11,6 +11,7 @@ import android.net.Uri
 import android.util.Log
 import com.jcraft.jsch.ChannelSftp
 import com.jcraft.jsch.Session
+import com.jcraft.jsch.SftpException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -19,7 +20,8 @@ import app.pagedrop.transfer.ssh.KindleSsh
 
 object ScreensaverProcessor {
     private const val TAG = "ScreensaverProc"
-    private const val LINKSS_DIR = "/mnt/us/linkss/screensavers"
+    /** Only exists when the screensaver hack (LinkSS) is installed on the Kindle. */
+    const val LINKSS_DIR = "/mnt/us/linkss/screensavers"
     private const val JPEG_QUALITY = 90
 
     data class ProcessingResult(
@@ -120,6 +122,52 @@ object ScreensaverProcessor {
             sftp?.disconnect()
             session?.disconnect()
         }
+    }
+
+    /**
+     * Whether [LINKSS_DIR] exists on the Kindle. Success(false) means the Kindle answered and the folder isn't
+     * there (the hack isn't installed); a failure means the Kindle couldn't be reached or asked.
+     */
+    suspend fun hasScreensaverFolder(
+        host: String,
+        port: Int,
+        user: String,
+        pass: String
+    ): Result<Boolean> = withContext(Dispatchers.IO) {
+        var session: Session? = null
+        var sftp: ChannelSftp? = null
+        try {
+            session = KindleSsh.connect(host, port, user, pass, 10_000)
+            sftp = session.openChannel("sftp") as ChannelSftp
+            sftp.connect(10_000)
+            val exists = try {
+                sftp.stat(LINKSS_DIR).isDir
+            } catch (e: SftpException) {
+                if (e.id == ChannelSftp.SSH_FX_NO_SUCH_FILE) false else throw e
+            }
+            Result.success(exists)
+        } catch (e: Exception) {
+            Log.w(TAG, "Screensaver folder check failed: ${e.message}")
+            Result.failure(e)
+        } finally {
+            sftp?.disconnect()
+            session?.disconnect()
+        }
+    }
+
+    /**
+     * A clean file name for the uploaded picture: the picked file's display name without its extension, reduced to
+     * letters, digits, '-' and '_', or "screensaver_<time>" when nothing usable is left. Always ends in ".jpg",
+     * because [processImage] writes JPEG.
+     */
+    fun uploadFileName(displayName: String?, nowMillis: Long = System.currentTimeMillis()): String {
+        val base = displayName.orEmpty()
+            .substringAfterLast('/')
+            .let { if ('.' in it) it.substringBeforeLast('.') else it }
+            .replace(Regex("[^A-Za-z0-9_-]+"), "_")
+            .trim('_', '-')
+            .take(60)
+        return (base.ifEmpty { "screensaver_$nowMillis" }) + ".jpg"
     }
 
     private fun cropToAspect(source: Bitmap, targetAspect: Float): Bitmap {

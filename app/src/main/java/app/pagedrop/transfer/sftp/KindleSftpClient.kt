@@ -6,6 +6,7 @@ import app.pagedrop.tools.dashboard.DeviceCommandRunner
 import com.jcraft.jsch.ChannelExec
 import com.jcraft.jsch.ChannelSftp
 import com.jcraft.jsch.Session
+import com.jcraft.jsch.SftpProgressMonitor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
@@ -79,7 +80,7 @@ object KindleSftpClient {
         directories: List<String>,
         triggerRescan: Boolean,
         thumbnailBytes: Map<Int, ByteArray> = emptyMap(),
-        onProgress: (Int, Int, String) -> Unit
+        onProgress: (SendProgress) -> Unit
     ): Result<Unit> = withContext(Dispatchers.IO) {
         var session: Session? = null
         var sftpChannel: ChannelSftp? = null
@@ -88,10 +89,9 @@ object KindleSftpClient {
                 return@withContext Result.failure(IllegalArgumentException("IP address cannot be empty"))
             }
 
-            onProgress(0, books.size, "Connecting to Kindle...")
+            onProgress(SendProgress(SendStep.Connecting, 0, books.size))
             session = KindleSsh.connect(host, port, user, pass, 10000)
 
-            onProgress(0, books.size, "Opening SFTP channel...")
             sftpChannel = session.openChannel("sftp") as ChannelSftp
             sftpChannel.connect(10000)
 
@@ -102,11 +102,15 @@ object KindleSftpClient {
                 destinationDirectories.filter { createdDirectories.add(it) }.forEach { dir ->
                     runCatching { sftpChannel.stat(dir) }.onFailure { sftpChannel.mkdir(dir) }
                 }
-                onProgress(index, books.size, "Sending: ${book.title}")
                 val file = File(book.filePath)
                 if (!file.exists()) {
                     throw java.io.FileNotFoundException("File not found: ${book.filePath}")
                 }
+                val bytesTotal = file.length() * destinationDirectories.size
+                val bytes = ByteCounter(bytesTotal) { sent ->
+                    onProgress(SendProgress(SendStep.Sending, index, books.size, book.title, sent, bytesTotal))
+                }
+                onProgress(SendProgress(SendStep.Sending, index, books.size, book.title, 0, bytesTotal))
                 // This KOReader branch registers the KF8 provider as `.azw`, but not `.azw3`.
                 // The payload is unchanged; the compatible extension lets its file browser list it.
                 val remoteFileName = kindleFileName(book.fileName)
@@ -114,7 +118,7 @@ object KindleSftpClient {
                 destinationDirectories.forEach { destinationDirectory ->
                     val remotePath = "$destinationDirectory/$remoteFileName"
                     file.inputStream().use { inputStream ->
-                        sftpChannel.put(inputStream, remotePath)
+                        sftpChannel.put(inputStream, remotePath, bytes)
                     }
 
                     val remoteSize = sftpChannel.stat(remotePath).size
@@ -140,7 +144,7 @@ object KindleSftpClient {
                 }
             }
 
-            onProgress(books.size, books.size, "Finalizing files on Kindle...")
+            onProgress(SendProgress(SendStep.Finishing, books.size, books.size))
             val syncChannel = session.openChannel("exec") as ChannelExec
             syncChannel.setCommand("sync")
             syncChannel.connect()
@@ -156,7 +160,7 @@ object KindleSftpClient {
             syncChannel.disconnect()
 
             if (triggerRescan) {
-                onProgress(books.size, books.size, "Requesting Kindle library refresh...")
+                onProgress(SendProgress(SendStep.Refreshing, books.size, books.size))
                 val execChannel = session.openChannel("exec") as ChannelExec
                 execChannel.setCommand(
                     // Firmware 5.x rescans documents/ on a simulated resume; shared fallback chain tries all methods.
@@ -171,7 +175,6 @@ object KindleSftpClient {
                 execChannel.disconnect()
             }
 
-            onProgress(books.size, books.size, "Files copied and verified on Kindle.")
             Result.success(Unit)
         } catch (e: Exception) {
             Log.e(TAG, "SFTP transfer failed: ${e.message}", e)
@@ -180,6 +183,29 @@ object KindleSftpClient {
             sftpChannel?.disconnect()
             session?.disconnect()
         }
+    }
+
+    /**
+     * Counts the bytes JSch reports for one book across all its copies and passes them on, at most once per
+     * percent, so the UI isn't flooded with updates.
+     */
+    internal class ByteCounter(private val total: Long, private val report: (Long) -> Unit) : SftpProgressMonitor {
+        private var sent = 0L
+        private var lastPercent = -1L
+
+        override fun init(op: Int, src: String?, dest: String?, max: Long) {}
+
+        override fun count(count: Long): Boolean {
+            sent += count
+            val percent = if (total > 0) sent * 100 / total else 0
+            if (percent != lastPercent) {
+                lastPercent = percent
+                report(sent)
+            }
+            return true
+        }
+
+        override fun end() {}
     }
 
     /** Downloads [remotePath] from the Kindle into [target] over SFTP (read-only on the Kindle). */

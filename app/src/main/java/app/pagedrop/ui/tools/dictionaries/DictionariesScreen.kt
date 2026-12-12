@@ -76,7 +76,7 @@ fun DictionariesScreen(
         ) {
             item {
                 Text(
-                    text = "Download StarDict dictionaries and install them to KOReader for offline lookup.",
+                    text = "Download free dictionaries and install them in KOReader, so you can look up words without internet.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(bottom = 8.dp)
@@ -146,7 +146,7 @@ private fun DictionaryCard(
                             strokeWidth = 2.dp
                         )
                         Spacer(Modifier.width(8.dp))
-                        Text("Downloading & extracting...", style = MaterialTheme.typography.bodySmall)
+                        Text("Downloading and installing...", style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 dictState.isInstalled -> {
@@ -155,6 +155,11 @@ private fun DictionaryCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        DictionariesViewModel.RESTART_HINT,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 else -> {

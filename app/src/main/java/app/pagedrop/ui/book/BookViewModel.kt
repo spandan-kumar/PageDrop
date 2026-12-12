@@ -17,8 +17,6 @@
 package app.pagedrop.ui.book
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -50,6 +48,15 @@ import app.pagedrop.metadata.MetadataLookupResult
 import app.pagedrop.metadata.MetadataSuggester
 import app.pagedrop.metadata.Suggestion
 import app.pagedrop.share.PendingSharedFile
+import app.pagedrop.share.ShareHandler
+import app.pagedrop.share.ShareImportResult
+import app.pagedrop.share.ShareImports
+import app.pagedrop.share.SharedCopies
+import app.pagedrop.transfer.sftp.SendProgress
+import app.pagedrop.transfer.service.SendCoordinator
+import app.pagedrop.transfer.service.SendKind
+import app.pagedrop.transfer.service.SendRequest
+import app.pagedrop.transfer.service.SendRequestResult
 import kotlinx.coroutines.Job
 import java.io.IOException
 import app.pagedrop.server.PageDropApiClient
@@ -57,7 +64,6 @@ import app.pagedrop.transfer.sftp.KindleSftpClient
 import app.pagedrop.ui.book.LibraryUiState.Error
 import app.pagedrop.ui.book.LibraryUiState.Loading
 import app.pagedrop.ui.book.LibraryUiState.Success
-import java.io.ByteArrayOutputStream
 import java.io.File
 import javax.inject.Inject
 import java.net.InetSocketAddress
@@ -76,16 +82,37 @@ class BookViewModel @Inject constructor(
     private val kindleSettings: KindleSettings,
     private val pageDropApiClient: PageDropApiClient? = null,
     private val pendingSharedFile: PendingSharedFile = PendingSharedFile(),
-    sendFormatSettings: app.pagedrop.data.SendFormatSettings,
+    private val sendFormatSettings: app.pagedrop.data.SendFormatSettings,
+    private val sendCoordinator: SendCoordinator,
+    private val shareImports: ShareImports,
 ) : ViewModel() {
 
     /** The Send format setting: what a convertible format (EPUB, PDF, TXT) does unless the Add book sheet overrides it. */
     val sendFormatSetting: StateFlow<app.pagedrop.data.SendFormatSetting> = sendFormatSettings.format
 
+    /** True until the user has said where they read (or picked a Send format): the Add book sheet asks once. */
+    val askWhereYouRead: StateFlow<Boolean> = sendFormatSettings.askWhereYouRead
+
+    /** "Where do you read?" answered: KOReader keeps books as they are, the home screen converts them. */
+    fun answerWhereYouRead(inKoreader: Boolean) = sendFormatSettings.answerWhereYouRead(inKoreader)
+
+    /** Added a book without answering: the default in use is kept and the question isn't asked again. */
+    fun skipWhereYouRead() = sendFormatSettings.skipWhereYouRead()
+
     /** A single file shared to PageDrop, waiting for the Add book sheet. */
     val pendingSharedUri: StateFlow<Uri?> = pendingSharedFile.uri
 
     fun consumeSharedUri(uri: Uri) = pendingSharedFile.consume(uri)
+
+    /** Several files / text shared to PageDrop; the visible Library screen hands them to [importSharedFiles] / [importSharedText]. */
+    val pendingSharedFiles: StateFlow<List<Uri>> = pendingSharedFile.files
+    val pendingSharedText: StateFlow<String?> = pendingSharedFile.text
+
+    /** A share is being imported (shown like a conversion). */
+    val importingShares: StateFlow<Boolean> = shareImports.busy
+
+    /** Finished share imports waiting for the visible Library screen ([showShareImportResult]). */
+    val shareImportResults: StateFlow<List<ShareImportResult>> = shareImports.results
 
 
     val uiState: StateFlow<LibraryUiState> = bookRepository
@@ -94,8 +121,8 @@ class BookViewModel @Inject constructor(
         .catch { emit(Error(it)) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), Loading)
 
-    private val _transferQueue = MutableStateFlow<List<Book>>(emptyList())
-    val transferQueue: StateFlow<List<Book>> = _transferQueue.asStateFlow()
+    /** Books of the running send (or of the failed one until its result is dismissed). Owned by [SendCoordinator]. */
+    val transferQueue: StateFlow<List<Book>> = sendCoordinator.transferQueue
 
     private val _isConverting = MutableStateFlow(false)
     val isConverting: StateFlow<Boolean> = _isConverting.asStateFlow()
@@ -107,35 +134,58 @@ class BookViewModel @Inject constructor(
 
     sealed interface TransferState {
         object Idle : TransferState
-        data class Progress(val current: Int, val total: Int, val message: String) : TransferState
-        object Success : TransferState
-        data class Error(val message: String, val isConnectionProblem: Boolean = false) : TransferState
+        /** A send is running; [progress] says which step and, while copying, how far. */
+        data class Progress(val progress: SendProgress) : TransferState
+        /**
+         * @property message technical detail (shown only on request).
+         * @property isConnectionProblem the Kindle couldn't be reached or refused the login: offer Connection settings.
+         * @property cause what failed, for [app.pagedrop.ui.connection.ConnectionHints].
+         */
+        data class Error(
+            val message: String,
+            val isConnectionProblem: Boolean = false,
+            val cause: Throwable? = null,
+        ) : TransferState
     }
 
-    private val _transferState = MutableStateFlow<TransferState>(TransferState.Idle)
-    val transferState: StateFlow<TransferState> = _transferState.asStateFlow()
+    /**
+     * A send that failed and what the user can do about it: [retrySend] sends the same [books] again,
+     * [dismissSendFailure] closes it. Kept as state so the explanation survives a tab switch.
+     * @property port the port that was used, so connection advice fits USBNetwork or KOReader.
+     * @property hasPhoneKey this phone uses key login (changes the advice for a rejected login).
+     */
+    data class SendFailure(
+        val error: TransferState.Error,
+        val books: List<Book>,
+        val port: Int,
+        val hasPhoneKey: Boolean = false,
+    )
+
+    /** Sends run in [SendCoordinator], so they outlive this screen; a re-created ViewModel sees them as they are. */
+    val transferState: StateFlow<TransferState> = sendCoordinator.transferState
 
     /** One-shot results for the library UI; buffered so nothing is lost while the tab is away. */
     sealed interface LibraryEvent {
         data class Message(val text: String) : LibraryEvent
         data object TransferSucceeded : LibraryEvent
-        data class TransferFailed(val error: TransferState.Error, val books: List<Book>) : LibraryEvent
         data class ConvertedCopyAdded(val originalBookId: Int) : LibraryEvent
     }
+
+    /** The last send that failed, until the user retries or closes it (even if it failed while the app was closed). */
+    val sendFailure: StateFlow<SendFailure?> = sendCoordinator.sendFailure
+
+    private val _sharedToSend = MutableStateFlow<List<Book>>(emptyList())
+    /** Books just added from a share of several files (or a note): the Library asks whether to send them. */
+    val sharedToSend: StateFlow<List<Book>> = _sharedToSend.asStateFlow()
 
     private val _events = Channel<LibraryEvent>(Channel.BUFFERED)
     val events: Flow<LibraryEvent> = _events.receiveAsFlow()
 
     /** Books of the transfer that is running right now (empty when idle). */
-    private val _sendingIds = MutableStateFlow<Set<Int>>(emptySet())
-    val sendingIds: StateFlow<Set<Int>> = _sendingIds.asStateFlow()
+    val sendingIds: StateFlow<Set<Int>> = sendCoordinator.sendingIds
 
-    /** Books whose last send failed; cleared by the next successful send. */
-    private val _failedIds = MutableStateFlow<Set<Int>>(emptySet())
-    val failedIds: StateFlow<Set<Int>> = _failedIds.asStateFlow()
-
-    /** Send requests made while another transfer was running; sent when it finishes. */
-    private var pendingSend: List<Book> = emptyList()
+    /** Books whose last send failed; cleared when they are sent. */
+    val failedIds: StateFlow<Set<Int>> = sendCoordinator.failedIds
 
     // ── Kindle reachability (lightweight TCP check for the library status chip) ──
 
@@ -145,21 +195,23 @@ class BookViewModel @Inject constructor(
     /** Replaceable in tests; true when something accepts TCP connections on host:port. */
     internal var reachabilityCheck: suspend (String, Int) -> Boolean = ::canConnectTcp
 
-    /** Dispatchers for blocking and CPU work; tests replace them with their test dispatcher. */
+    /** Dispatchers for blocking and CPU work; tests replace them with their test dispatcher (here and for sends). */
     internal var ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+        set(value) { field = value; sendCoordinator.ioDispatcher = value }
     internal var defaultDispatcher: CoroutineDispatcher = Dispatchers.Default
+        set(value) { field = value; sendCoordinator.defaultDispatcher = value }
 
-    /** SFTP seams, replaceable in tests so no real sockets are opened. */
+    /** Connection test for the Connection screen; replaceable in tests so no real sockets are opened. */
     internal var sftpTestConnection: suspend (String, Int, String, String) -> Result<Unit> =
         { host, port, user, pass -> KindleSftpClient.testConnection(host, port, user, pass) }
+        set(value) { field = value; sendCoordinator.sftpTestConnection = value }
+
+    /** The copy itself, run by [SendCoordinator]; kept here as a pass-through seam for tests. */
     internal var sftpTransfer: suspend (
-        List<Book>, String, Int, String, String, List<String>, Boolean, Map<Int, ByteArray>, (Int, Int, String) -> Unit,
-    ) -> Result<Unit> = { books, host, port, user, pass, dirs, rescan, thumbs, progress ->
-        KindleSftpClient.transferBooks(
-            books = books, host = host, port = port, user = user, pass = pass,
-            directories = dirs, triggerRescan = rescan, thumbnailBytes = thumbs, onProgress = progress,
-        )
-    }
+        List<Book>, String, Int, String, String, List<String>, Boolean, Map<Int, ByteArray>, (SendProgress) -> Unit,
+    ) -> Result<Unit>
+        get() = sendCoordinator.sftpTransfer
+        set(value) { sendCoordinator.sftpTransfer = value }
 
     private fun initialKindleStatus(): KindleStatus =
         if (kindleSettings.host.isBlank()) KindleStatus.NotConfigured else KindleStatus.Checking
@@ -228,8 +280,37 @@ class BookViewModel @Inject constructor(
         }
     }
 
+    /** Whether this phone has a login key for the Kindle; replaceable in tests. Blocking (Keystore). */
+    internal var hasPhoneKeyFn: () -> Boolean
+        get() = sendCoordinator.hasPhoneKeyFn
+        set(value) { sendCoordinator.hasPhoneKeyFn = value }
+
+    /** Adds shared files to the library; replaceable in tests. */
+    internal var addSharedFilesFn: suspend (List<Uri>) -> ShareHandler.ShareResult = { uris ->
+        ShareHandler.addSharedFiles(uris, appContext, bookRepository, sendFormatSettings.format.value)
+    }
+
+    /** Copies shared files into the cache while they can still be read; replaceable in tests. */
+    internal var copySharedFn: suspend (List<Uri>) -> SharedCopies = { uris -> ShareHandler.copyToCache(appContext, uris) }
+
+    /** Saves shared text as a note; replaceable in tests. */
+    internal var addSharedTextFn: suspend (String) -> Book? = { text ->
+        ShareHandler.addSharedText(text, appContext, bookRepository)
+    }
+
     init {
         loadPassword()
+        // Sends finish in the coordinator; tell the open Library how it went.
+        viewModelScope.launch {
+            sendCoordinator.finished.collect { done ->
+                when (done.kindleReachable) {
+                    true -> _kindleStatus.value = KindleStatus.Online
+                    false -> _kindleStatus.value = KindleStatus.Offline
+                    null -> Unit
+                }
+                if (done.success && done.job.kind == SendKind.LIBRARY) _events.trySend(LibraryEvent.TransferSucceeded)
+            }
+        }
         // Books saved from the Kindle before covers were picked up: take the cover stored inside the file.
         viewModelScope.launch {
             runCatching { withContext(ioDispatcher) { bookRepository.fillMissingCoversFromFiles() } }
@@ -373,11 +454,12 @@ class BookViewModel @Inject constructor(
         val embedMetadata: Boolean = true,
     )
 
+    // Confirmed adds run in the app scope (shareImports.run): closing the screen right after "Add" doesn't cancel them.
     fun addBook(context: Context, uri: Uri, options: AddOptions = AddOptions()) {
-        viewModelScope.launch {
+        shareImports.run {
             try {
                 val cover = resolveCover(options.coverUri, options.coverUrl)
-                val book = bookRepository.addBookWithMetadata(context, uri, options.title, options.author, cover, options.embedMetadata)
+                val book = bookRepository.addBookWithMetadata(appContext, uri, options.title, options.author, cover, options.embedMetadata)
                 completeAdd(book, options)
             } catch (e: Exception) {
                 _conversionError.value = e.localizedMessage ?: "Could not add this book"
@@ -428,13 +510,13 @@ class BookViewModel @Inject constructor(
         outputTitle: String? = null,
         options: AddOptions = AddOptions(),
     ) {
-        viewModelScope.launch {
+        shareImports.run {
             _isConverting.value = true
             _conversionError.value = null
             try {
                 val cover = resolveCover(options.coverUri, options.coverUrl)
                 val title = outputTitle?.takeIf { it.isNotBlank() } ?: options.title
-                val book = bookRepository.convertAndAddBookWithMetadata(context, uri, title, options.author, cover)
+                val book = bookRepository.convertAndAddBookWithMetadata(appContext, uri, title, options.author, cover)
                 completeAdd(book, options)
             } catch (e: Exception) {
                 _conversionError.value = e.localizedMessage ?: "Conversion failed"
@@ -679,7 +761,7 @@ class BookViewModel @Inject constructor(
 
     /** Deletes [books] except those a running transfer is sending; those are reported, not removed. */
     fun deleteBooks(books: List<Book>) {
-        val busy = _sendingIds.value
+        val busy = sendingIds.value
         val (blocked, deletable) = books.partition { it.uid in busy }
         if (blocked.isNotEmpty()) {
             _events.trySend(LibraryEvent.Message(
@@ -689,10 +771,7 @@ class BookViewModel @Inject constructor(
         }
         if (deletable.isEmpty()) return
         viewModelScope.launch {
-            val ids = deletable.map { it.uid }.toSet()
-            _transferQueue.update { queue -> queue.filter { it.uid !in ids } }
-            pendingSend = pendingSend.filter { it.uid !in ids }
-            _failedIds.update { it - ids }
+            sendCoordinator.forget(deletable.map { it.uid }.toSet())
             deletable.forEach { bookRepository.deleteBook(it) }
         }
     }
@@ -731,29 +810,6 @@ class BookViewModel @Inject constructor(
         }
         if (path == null) _events.trySend(LibraryEvent.Message("Couldn't get that cover — saved without it"))
         return path
-    }
-
-    fun queueForTransfer(book: Book) {
-        _transferQueue.update { queue ->
-            if (queue.any { it.uid == book.uid }) queue
-            else queue + book
-        }
-    }
-
-    fun removeFromQueue(book: Book) {
-        _transferQueue.update { queue -> queue.filter { it.uid != book.uid } }
-    }
-
-    fun isQueued(book: Book): Boolean {
-        return _transferQueue.value.any { it.uid == book.uid }
-    }
-
-    fun toggleQueued(book: Book) {
-        if (isQueued(book)) removeFromQueue(book) else queueForTransfer(book)
-    }
-
-    fun clearQueue() {
-        _transferQueue.update { emptyList() }
     }
 
     // ── Connection Settings Updates ──
@@ -825,138 +881,101 @@ class BookViewModel @Inject constructor(
         _connectionTestResult.value = null
     }
 
-    fun resetTransferState() {
-        _transferState.value = TransferState.Idle
-    }
-
     /** Called once the user has seen a transfer result; a failed batch leaves the queue. */
-    fun dismissTransferResult() {
-        if (_transferState.value is TransferState.Error) clearQueue()
-        _transferState.value = TransferState.Idle
+    fun dismissTransferResult() = sendCoordinator.dismissResult()
+
+    /** The user closed the failure explanation without retrying. */
+    fun dismissSendFailure() = sendCoordinator.dismissFailure()
+
+    /** "Retry" on a failed send: sends exactly the same books again. */
+    fun retrySend() {
+        sendCoordinator.retry()?.let(::reportRequest)
     }
 
-    /** Replaces the queue with [books] and starts sending them to the Kindle. */
+    // ── Shared into PageDrop ──
+
+    /** Several shared files: add them all, then ask (via [sharedToSend]) whether to send them. */
+    internal fun importSharedFiles(uris: List<Uri>) {
+        // Keyed by text: Uri.hashCode isn't usable in local unit tests, and the text identifies the share anyway.
+        shareImports.start("files:" + uris.joinToString("\n")) {
+            // Copy first, while the share's file access lasts; only then is the share taken off the pending list.
+            val copies = copySharedFn(uris)
+            pendingSharedFile.consumeFiles(uris)
+            try {
+                val result = try {
+                    addSharedFilesFn(copies.uris)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    ShareHandler.ShareResult(emptyList(), listOf("Couldn't add the shared files."))
+                }
+                ShareImportResult.Files(ShareHandler.ShareResult(result.books, copies.errors + result.errors))
+            } finally {
+                withContext(kotlinx.coroutines.NonCancellable + ioDispatcher) { copies.cleanUp() }
+            }
+        }
+    }
+
+    /** Shared text: saved as a note, then the same question. */
+    internal fun importSharedText(text: String) {
+        shareImports.start("text:$text") {
+            pendingSharedFile.consumeText(text)
+            val book = try {
+                addSharedTextFn(text)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+            ShareImportResult.Text(book)
+        }
+    }
+
+    /** The visible Library shows a finished import: errors as messages, then "Send these to your Kindle?". */
+    fun showShareImportResult(result: ShareImportResult) {
+        shareImports.take(result)
+        when (result) {
+            is ShareImportResult.Files -> {
+                result.result.errors.forEach { _events.trySend(LibraryEvent.Message(it)) }
+                if (result.result.books.isNotEmpty()) _sharedToSend.value = result.result.books
+            }
+            is ShareImportResult.Text ->
+                if (result.book == null) _events.trySend(LibraryEvent.Message("Couldn't save the shared text as a note."))
+                else _sharedToSend.value = listOf(result.book)
+        }
+    }
+
+    /** "Send" on the shared-books question. */
+    fun sendSharedBooks() {
+        val books = _sharedToSend.value
+        _sharedToSend.value = emptyList()
+        sendBooks(books)
+    }
+
+    /** "Just add to library": they are already in the library, nothing more to do. */
+    fun keepSharedBooksInLibrary() {
+        val count = _sharedToSend.value.size
+        _sharedToSend.value = emptyList()
+        if (count > 0) _events.trySend(LibraryEvent.Message(if (count == 1) "Added to your library" else "$count books added to your library"))
+    }
+
+    /**
+     * Starts sending [books] to the Kindle (the single entry point for every send in the Library). The send runs in
+     * [SendCoordinator], so it carries on if this screen closes. While a send runs, new requests wait and go next.
+     * Progress is in [transferState]; a failure lands in [sendFailure].
+     */
     fun sendBooks(books: List<Book>) {
         if (books.isEmpty()) return
-        if (_transferState.value is TransferState.Progress) {
-            val known = pendingSend.map { it.uid }.toSet()
-            pendingSend = pendingSend + books.filter { it.uid !in known }
-            _events.trySend(LibraryEvent.Message("Will send after the current transfer"))
-            return
-        }
-        _transferQueue.value = books
-        transferBooksToKindle()
-    }
-
-    private fun sendPendingIfAny() {
-        val next = pendingSend
-        if (next.isEmpty()) return
-        pendingSend = emptyList()
-        // Books deleted in the meantime were already removed from pendingSend.
-        _transferQueue.value = next
-        transferBooksToKindle()
-    }
-
-    private fun failTransfer(error: TransferState.Error, books: List<Book>) {
-        _sendingIds.value = emptySet()
-        _failedIds.value = books.map { it.uid }.toSet()
-        _transferState.value = error
-        _events.trySend(LibraryEvent.TransferFailed(error, books))
-        sendPendingIfAny()
-    }
-
-    fun transferBooksToKindle() {
-        val booksToTransfer = _transferQueue.value
-        if (booksToTransfer.isEmpty()) return
-        if (_transferState.value is TransferState.Progress) return
-
         reloadSettings()
-        if (_kindleIp.value.isBlank()) {
-            _kindleStatus.value = KindleStatus.NotConfigured
-            failTransfer(
-                TransferState.Error(
-                    "Your Kindle isn't set up yet. Add its address to send books.",
-                    isConnectionProblem = true,
-                ),
-                booksToTransfer,
-            )
-            return
-        }
-
-        _sendingIds.value = booksToTransfer.map { it.uid }.toSet()
-        _failedIds.update { it - _sendingIds.value }
-        _transferState.value = TransferState.Progress(0, booksToTransfer.size, "Checking Kindle connection...")
-        viewModelScope.launch {
-            val hostVal = _kindleIp.value
-            val portVal = _kindlePort.value.toIntOrNull() ?: 22
-            val userVal = _kindleUsername.value
-            passwordLoad?.join()
-            val passVal = _kindlePassword.value
-            val directoriesVal = _kindleDirectories.value
-            val rescanVal = _triggerRescan.value
-
-            _transferState.value = TransferState.Progress(0, booksToTransfer.size, "Checking Kindle connection...")
-            val connection = sftpTestConnection(hostVal, portVal, userVal, passVal)
-            if (connection.isFailure) {
-                val detail = connection.exceptionOrNull()?.localizedMessage ?: "unknown error"
-                _kindleStatus.value = KindleStatus.Offline
-                failTransfer(
-                    TransferState.Error(
-                        "Can't reach your Kindle at $hostVal:$portVal. Check that it is on the same network and SSH is running. $detail",
-                        isConnectionProblem = true,
-                    ),
-                    booksToTransfer,
-                )
-                return@launch
-            }
-
-            // Decoding and scaling covers is CPU/IO heavy; keep it off the main thread.
-            val thumbs = withContext(defaultDispatcher) { prepareThumbnails(booksToTransfer) }
-
-            val result = sftpTransfer(
-                booksToTransfer, hostVal, portVal, userVal, passVal, directoriesVal, rescanVal, thumbs,
-            ) { current, total, message ->
-                _transferState.value = TransferState.Progress(current, total, message)
-            }
-
-            if (result.isSuccess) {
-                _kindleStatus.value = KindleStatus.Online
-                bookRepository.markTransferredBookIds(
-                    booksToTransfer.map { it.uid }
-                )
-                clearQueue()
-                _sendingIds.value = emptySet()
-                _failedIds.value = emptySet()
-                _transferState.value = TransferState.Idle
-                _events.trySend(LibraryEvent.TransferSucceeded)
-                sendPendingIfAny()
-            } else {
-                val errorMsg = result.exceptionOrNull()?.localizedMessage ?: "Unknown error"
-                failTransfer(TransferState.Error(errorMsg), booksToTransfer)
-            }
-        }
+        reportRequest(sendCoordinator.send(books, SendKind.LIBRARY))
     }
 
-    private fun prepareThumbnails(books: List<Book>): Map<Int, ByteArray> {
-        val thumbs = mutableMapOf<Int, ByteArray>()
-        for (book in books) {
-            book.coverPath?.let { path ->
-                try {
-                    if (File(path).exists()) {
-                        val source = BitmapFactory.decodeFile(path)
-                        if (source != null) {
-                            val scaled = Bitmap.createScaledBitmap(source, 330, 430, true)
-                            if (scaled != source) source.recycle()
-                            val out = ByteArrayOutputStream()
-                            scaled.compress(Bitmap.CompressFormat.JPEG, 85, out)
-                            scaled.recycle()
-                            thumbs[book.uid] = out.toByteArray()
-                        }
-                    }
-                } catch (_: Exception) { }
-            }
+    private fun reportRequest(request: SendRequest) {
+        when (request.result) {
+            SendRequestResult.QUEUED -> _events.trySend(LibraryEvent.Message("Will send after the current transfer"))
+            SendRequestResult.NOT_CONFIGURED -> _kindleStatus.value = KindleStatus.NotConfigured
+            SendRequestResult.STARTED -> Unit
         }
-        return thumbs
     }
 }
 

@@ -50,14 +50,6 @@ object FontCatalog {
             url = "https://github.com/googlefonts/bitter/raw/main/fonts/ttf/Bitter-Regular.ttf",
             license = "OFL",
             targetDirectories = listOf("/mnt/us/koreader/fonts")
-        ),
-        FontItem(
-            id = "bookerly",
-            name = "Bookerly (Note)",
-            description = "Amazon's Kindle typeface. Cannot be distributed — will not install automatically.",
-            url = "",
-            license = "Proprietary (Amazon)",
-            targetDirectories = emptyList()
         )
     )
 }

@@ -153,7 +153,7 @@ fun KindleReadyScreen(
             }
             StepCard(5, "Turn on KOReader's SSH server", state.done, expanded, positions, viewModel, { expanded = if (expanded == 5) null else 5 }) {
                 Body("In KOReader, open the Tools menu (cog icon) → Network → SSH server, then tick \"SSH server\". On older versions it may be under Tools → More tools.")
-                Body("The port is 2222 and the username is root. SSH only runs while KOReader is open.")
+                Body("The port is 2222 and the username is root. The SSH server only runs while KOReader is open, so keep KOReader open while you send books. Books for the Kindle home screen show up there after you exit KOReader.")
                 Body("For the first connection, tick \"Login without password (DANGEROUS)\". While it's on, anyone on your Wi-Fi can get into the Kindle, so only use it on a network you trust.")
                 Body("Once PageDrop is connected, open Settings → Kindle connection → Set up key login. PageDrop adds its own key to the Kindle; then turn \"Login without password\" off again.")
                 Body("If you lose this phone's key and turned off passwordless login, switch KOReader's \"Login without password\" back on to get in again.")

@@ -55,7 +55,12 @@ object FontInstaller {
             }
 
             // Validate: check magic bytes for TTF (0x00 0x01 0x00 0x00) or OTF (OTTO)
-            val magic = destFile.inputStream().use { it.readNBytes(4) }
+            val magic = destFile.inputStream().use { stream ->
+                // readNBytes needs Android 13; the file is at least 1 KB here, so one read fills this.
+                val buffer = ByteArray(4)
+                val read = stream.read(buffer)
+                buffer.copyOf(maxOf(read, 0))
+            }
             val ttfMagic = byteArrayOf(0x00, 0x01, 0x00, 0x00)
             val otfMagic = "OTTO".toByteArray(Charsets.US_ASCII)
             val isZip = magic.size >= 2 && magic[0] == 0x50.toByte() && magic[1] == 0x4B.toByte()

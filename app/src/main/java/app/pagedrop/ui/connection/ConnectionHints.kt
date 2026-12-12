@@ -7,7 +7,15 @@ object ConnectionHints {
 
     data class Hint(val title: String, val fix: String)
 
-    fun explain(error: Throwable?, port: Int): Hint {
+    /** Port of KOReader's SSH server; port 22 means USBNetwork. */
+    private const val KOREADER_PORT = 2222
+    private const val USBNETWORK_PORT = 22
+
+    /**
+     * @param port the port the user chose: 2222 gets KOReader advice, 22 USBNetwork advice.
+     * @param hasPhoneKey this phone has set up key login, so a rejected login most likely means the Kindle lost the key.
+     */
+    fun explain(error: Throwable?, port: Int, hasPhoneKey: Boolean = false): Hint {
         val msg = (error?.message ?: error?.javaClass?.simpleName ?: "").lowercase()
         val refused = error is java.net.ConnectException && "unreachable" !in msg && "no route" !in msg
         val timedOut = error is java.net.SocketTimeoutException
@@ -22,13 +30,7 @@ object ConnectionHints {
             refused -> refusedHint(port)
             "address cannot be empty" in msg ->
                 Hint("No address entered", "Type your Kindle's IP address, or tap Find my Kindle.")
-            "auth fail" in msg || "authentication" in msg || "permission denied" in msg ->
-                Hint(
-                    "The Kindle rejected the login",
-                    "If you set up key login, KOReader may have been reinstalled: turn on its \"Login without password\" " +
-                        "for a moment and set up key login again. If \"Login without password\" is on, leave the password blank. " +
-                        "With USBNetwork, enter the root password you set."
-                )
+            "auth fail" in msg || "authentication" in msg || "permission denied" in msg -> loginRejectedHint(port, hasPhoneKey)
             "refused" in msg -> refusedHint(port)
             timedOut || "timeout" in msg || "timed out" in msg || "no route" in msg || "unreachable" in msg ->
                 Hint(
@@ -44,9 +46,27 @@ object ConnectionHints {
         }
     }
 
+    /** One case per answer: key login, USBNetwork (port 22), or KOReader's SSH server (2222 and anything else). */
+    internal fun loginRejectedHint(port: Int, hasPhoneKey: Boolean): Hint = when {
+        port == USBNETWORK_PORT -> Hint(
+            "The Kindle rejected the login",
+            "USBNetwork needs the user root and the root password you set on the Kindle. Check both and try again."
+        )
+        hasPhoneKey -> Hint(
+            "The Kindle didn't accept this phone's key",
+            "If KOReader was reinstalled, the key is gone from the Kindle. In KOReader, tick \"Login without password\" " +
+                "for a moment (Tools cog > Network > SSH server), then open Kindle connection > Set up key login again."
+        )
+        else -> Hint(
+            "The Kindle rejected the login",
+            "In KOReader, open Tools cog > Network > SSH server and tick \"Login without password\", then leave the " +
+                "password here blank. If you set a password instead, type that one."
+        )
+    }
+
     private fun refusedHint(port: Int) = Hint(
         "Nothing is listening on port $port",
-        if (port == 2222) {
+        if (port == KOREADER_PORT) {
             "Open KOReader on the Kindle and turn on its SSH server (Tools cog > Network > SSH server; on older versions Tools > More tools). " +
                 "SSH only runs while KOReader is open. If you use USBNetwork instead, pick port 22."
         } else {

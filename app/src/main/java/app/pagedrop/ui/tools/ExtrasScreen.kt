@@ -1,6 +1,5 @@
 package app.pagedrop.ui.tools
 
-import app.pagedrop.ui.components.SettingsButton
 import androidx.compose.ui.graphics.Color
 import app.pagedrop.ui.components.posterBackground
 import androidx.compose.foundation.layout.Arrangement
@@ -10,11 +9,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.FontDownload
+import androidx.compose.material.icons.filled.Highlight
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.compose.material.icons.filled.RssFeed
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -25,23 +27,27 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.pagedrop.ui.shell.NavRow
 
-/** Extras tab: content add-ons for the Kindle (device tools live in the Kindle tab). */
+/** Extras: optional add-ons for the Kindle, opened from Kindle -> More. Sending books lives in the Library. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ExtrasScreen(
     modifier: Modifier = Modifier,
+    onBack: () -> Unit = {},
     onNavigateToScreensaver: () -> Unit = {},
     onNavigateToFonts: () -> Unit = {},
     onNavigateToDictionaries: () -> Unit = {},
-    onNavigateToArticles: () -> Unit = {},
-    onOpenSettings: () -> Unit = {},
+    onNavigateToHighlights: () -> Unit = {},
 ) {
     Scaffold(
         modifier = modifier.posterBackground(),
         topBar = {
             TopAppBar(
                 title = { Text("Extras") },
-                actions = { SettingsButton(onOpenSettings) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,
                     titleContentColor = MaterialTheme.colorScheme.onSurface
@@ -59,7 +65,7 @@ fun ExtrasScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                "Add more than books to your Kindle.",
+                "Optional add-ons for your Kindle and KOReader.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -77,15 +83,15 @@ fun ExtrasScreen(
             )
             NavRow(
                 title = "Dictionaries",
-                subtitle = "Install StarDict dictionaries for KOReader",
+                subtitle = "Install offline dictionaries for KOReader",
                 icon = Icons.Default.MenuBook,
                 onClick = onNavigateToDictionaries
             )
             NavRow(
-                title = "Send article",
-                subtitle = "Paste a web link and read it on your Kindle",
-                icon = Icons.Default.RssFeed,
-                onClick = onNavigateToArticles
+                title = "View highlights on your Kindle",
+                subtitle = "Read your KOReader highlights and progress, shown here only",
+                icon = Icons.Default.Highlight,
+                onClick = onNavigateToHighlights
             )
         }
     }

@@ -51,6 +51,6 @@ class DashboardViewModelTest {
     @Test
     fun allRepairRecipesExist() = runTest {
         val recipes = DeviceCommandRunner.repairRecipes
-        assertEquals(5, recipes.size)
+        assertEquals(4, recipes.size)
     }
 }

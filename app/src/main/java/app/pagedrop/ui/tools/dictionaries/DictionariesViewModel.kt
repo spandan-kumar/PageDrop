@@ -7,10 +7,12 @@ import app.pagedrop.data.KindleSettings
 import app.pagedrop.tools.dictionaries.DictionaryCatalog
 import app.pagedrop.tools.dictionaries.DictionaryInstaller
 import app.pagedrop.tools.dictionaries.DictionaryItem
+import app.pagedrop.ui.tools.ExtrasErrors
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
 import javax.inject.Inject
@@ -37,49 +39,52 @@ class DictionariesViewModel @Inject constructor(
 
     fun installDictionary(dict: DictionaryItem) {
         viewModelScope.launch {
-            val current = _state.value.dictionaries.toMutableList()
-            val index = current.indexOfFirst { it.dict.id == dict.id }
-            if (index < 0) return@launch
-
-            current[index] = current[index].copy(isInstalling = true, error = null)
-            _state.value = DictUiState(dictionaries = current)
-
-            try {
-                val cacheDir = File(getApplication<Application>().cacheDir, "dictionaries")
-                cacheDir.mkdirs()
-
-                val extractResult = DictionaryInstaller.downloadAndExtract(dict, cacheDir)
-                if (extractResult.isFailure) {
-                    val msg = extractResult.exceptionOrNull()?.localizedMessage ?: "Download failed"
-                    current[index] = current[index].copy(isInstalling = false, error = msg)
-                    _state.value = DictUiState(dictionaries = current)
-                    return@launch
-                }
-
-                val installResult = DictionaryInstaller.installToKoreader(
-                    dictDir = extractResult.getOrThrow(),
-                    host = kindleSettings.host,
-                    port = kindleSettings.port,
-                    user = kindleSettings.username,
-                    pass = kindleSettings.password
-                )
-
-                if (installResult.isFailure) {
-                    val msg = installResult.exceptionOrNull()?.localizedMessage ?: "Install failed"
-                    current[index] = current[index].copy(isInstalling = false, error = msg)
-                    _state.value = DictUiState(dictionaries = current)
-                    return@launch
-                }
-
-                current[index] = current[index].copy(isInstalling = false, isInstalled = true)
-                _state.value = DictUiState(dictionaries = current)
-            } catch (e: Exception) {
-                current[index] = current[index].copy(
-                    isInstalling = false,
-                    error = e.localizedMessage ?: "Install failed"
-                )
-                _state.value = DictUiState(dictionaries = current)
+            update(dict.id) { it.copy(isInstalling = true, isInstalled = false, error = null) }
+            if (!kindleSettings.isConfigured) {
+                update(dict.id) { it.copy(isInstalling = false, error = ExtrasErrors.NO_KINDLE) }
+                return@launch
             }
+            val cacheDir = File(getApplication<Application>().cacheDir, "dictionaries").apply { mkdirs() }
+            val error = install(
+                port = kindleSettings.port,
+                download = { DictionaryInstaller.downloadAndExtract(dict, cacheDir) },
+                upload = { dir ->
+                    DictionaryInstaller.installToKoreader(
+                        dictDir = dir,
+                        host = kindleSettings.host,
+                        port = kindleSettings.port,
+                        user = kindleSettings.username,
+                        pass = kindleSettings.password
+                    )
+                }
+            )
+            update(dict.id) {
+                if (error == null) it.copy(isInstalling = false, isInstalled = true)
+                else it.copy(isInstalling = false, error = error)
+            }
+        }
+    }
+
+    private fun update(id: String, change: (DictState) -> DictState) {
+        _state.update { ui -> ui.copy(dictionaries = ui.dictionaries.map { if (it.dict.id == id) change(it) else it }) }
+    }
+
+    companion object {
+        const val RESTART_HINT = "Restart KOReader to use new dictionaries."
+
+        /** Downloads and uploads one dictionary. Returns null when it is installed, else a plain error message. */
+        internal suspend fun install(
+            port: Int,
+            download: suspend () -> Result<File>,
+            upload: suspend (File) -> Result<*>,
+        ): String? {
+            val dir = try {
+                download().getOrElse { return ExtrasErrors.DOWNLOAD_FAILED }
+            } catch (e: Exception) {
+                return ExtrasErrors.DOWNLOAD_FAILED
+            }
+            val result = try { upload(dir) } catch (e: Exception) { Result.failure<Unit>(e) }
+            return result.exceptionOrNull()?.let { ExtrasErrors.kindle(it, port, "Couldn't install the dictionary") }
         }
     }
 }

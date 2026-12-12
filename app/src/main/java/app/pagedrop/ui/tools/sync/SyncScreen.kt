@@ -37,6 +37,10 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.material3.TextButton
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -59,7 +63,7 @@ fun SyncScreen(
         modifier = modifier.posterBackground(),
         topBar = {
             TopAppBar(
-                title = { Text("KOReader Sync") },
+                title = { Text("Highlights") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
@@ -81,7 +85,8 @@ fun SyncScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Text(
-                text = "Scan your Kindle for KOReader .sdr folders and import reading progress, highlights, and notes.",
+                text = "Read your KOReader highlights and reading progress from your Kindle and show them here. " +
+                    "Nothing is saved on this phone: they're read again each time you open this screen.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -94,11 +99,11 @@ fun SyncScreen(
                 if (state.isScanning) {
                     CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(8.dp))
-                    Text("Scanning...")
+                    Text("Reading from Kindle...")
                 } else {
                     Icon(Icons.Default.Cached, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Scan SDR Folders")
+                    Text("Read highlights from Kindle")
                 }
             }
 
@@ -186,21 +191,25 @@ private fun SyncResultCard(result: KoreaderSyncResult) {
                     )
                 }
                 Spacer(Modifier.height(4.dp))
-                result.highlights.take(3).forEach { h ->
+                var showAll by rememberSaveable(result.bookPath) { mutableStateOf(false) }
+                val shown = if (showAll) result.highlights else result.highlights.take(3)
+                shown.forEach { h ->
                     Text(
-                        text = "\u201C${h.text.take(100)}${if (h.text.length > 100) "…" else ""}\u201D",
+                        text = if (showAll) "\u201C${h.text}\u201D"
+                        else "\u201C${h.text.take(100)}${if (h.text.length > 100) "…" else ""}\u201D",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(start = 8.dp, top = 2.dp)
                     )
                 }
                 if (result.highlights.size > 3) {
-                    Text(
-                        text = "+${result.highlights.size - 3} more",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(start = 8.dp)
-                    )
+                    TextButton(onClick = { showAll = !showAll }) {
+                        Text(
+                            text = if (showAll) "Show fewer" else "+${result.highlights.size - 3} more",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
             }
         }

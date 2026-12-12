@@ -283,14 +283,6 @@ object DeviceCommandRunner {
             dangerous = true
         ),
         RepairRecipe(
-            id = "fix_whispernet_sync",
-            name = "Fix WhisperSync/Sync Errors",
-            description = "Clears sync cache and restarts communication services.",
-            command = "rm -rf /var/local/keystore /var/local/cc.db 2>/dev/null; " +
-                    "restart todo 2>/dev/null; " +
-                    "lipc-set-prop com.lab126.whispernet enable 1 2>/dev/null"
-        ),
-        RepairRecipe(
             id = "fix_jailbreak",
             name = "Reinstall Hotfix",
             description = "Re-applies the jailbreak hotfix bridge. Safe to run repeatedly.",

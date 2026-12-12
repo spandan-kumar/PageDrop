@@ -3,7 +3,7 @@ package app.pagedrop.ui
 import androidx.navigation3.runtime.NavKey
 import kotlinx.serialization.Serializable
 
-/** The tab shell (Library / Kindle / Extras) with the bottom navigation bar. */
+/** The tab shell (Library / Kindle) with the bottom navigation bar. */
 @Serializable
 data object Main : NavKey
 
@@ -13,6 +13,10 @@ data object Setup : NavKey
 
 @Serializable
 data object Settings : NavKey
+
+/** Extras list (screensavers, fonts, dictionaries, highlights), opened from Kindle -> More. */
+@Serializable
+data object Extras : NavKey
 
 @Serializable
 data object Screensaver : NavKey

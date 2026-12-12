@@ -29,7 +29,7 @@ class KindleSftpClientTest {
             pass = "",
             directories = listOf("/mnt/us/documents"),
             triggerRescan = false
-        ) { _, _, _ -> }
+        ) { _ -> }
         assertTrue(result.isFailure)
         assertNotNull(result.exceptionOrNull()?.message)
     }
@@ -45,7 +45,7 @@ class KindleSftpClientTest {
             pass = "password",
             directories = listOf("/mnt/us/documents"),
             triggerRescan = false
-        ) { _, _, _ -> }
+        ) { _ -> }
         // Will fail because no real SSH connection
         assertTrue(result.isFailure)
     }
@@ -67,7 +67,7 @@ class KindleSftpClientTest {
             directories = listOf("/mnt/us/documents"),
             triggerRescan = false,
             thumbnailBytes = thumbs
-        ) { _, _, _ -> }
+        ) { _ -> }
         assertTrue(result.isFailure) // no real connection
     }
 
@@ -100,7 +100,7 @@ class KindleSftpClientTest {
             pass = "test",
             directories = listOf("/mnt/us/documents"),
             triggerRescan = true
-        ) { _, _, _ -> invoked = true }
+        ) { _ -> invoked = true }
         // No real connection, but progress callback may or may not fire before failure
     }
 

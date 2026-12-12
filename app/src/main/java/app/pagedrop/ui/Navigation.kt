@@ -25,6 +25,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -42,6 +45,7 @@ import app.pagedrop.ui.settings.BookSourcesScreen
 import app.pagedrop.ui.settings.SettingsScreen
 import app.pagedrop.ui.shell.MainShell
 import app.pagedrop.ui.shell.ShellViewModel
+import app.pagedrop.ui.tools.ExtrasScreen
 import app.pagedrop.ui.tools.articles.ArticlesScreen
 import app.pagedrop.ui.tools.dictionaries.DictionariesScreen
 import app.pagedrop.ui.tools.fonts.FontsScreen
@@ -54,8 +58,9 @@ private val fadeOnly: ContentTransform =
 /**
  * Navigation map:
  *  - first run (no Kindle configured): Setup -> Main
- *  - Main = tab shell (Library | Kindle | Extras) with the bottom bar
- *  - Settings, Setup, Connection, Sync, Screensaver, Fonts, Dictionaries, Articles push full-screen
+ *  - Main = tab shell (Library | Kindle) with the bottom bar
+ *  - Settings, Setup, Connection, Extras (from Kindle -> More), and the extras themselves (Sync, Screensaver,
+ *    Fonts, Dictionaries) plus Articles push full-screen
  *    over Main (bottom bar hidden) with a back arrow.
  */
 @Composable
@@ -64,6 +69,12 @@ fun MainNavigation(shellViewModel: ShellViewModel = hiltViewModel()) {
     val backStack = rememberNavBackStack(start)
     val pop: () -> Unit = { backStack.removeLastOrNull() }
     val push: (NavKey) -> Unit = { backStack.add(it) }
+
+    // A web link shared to PageDrop opens Send article with the link filled in (its screen asks before sending).
+    val sharedLink by shellViewModel.pendingSharedLink.collectAsStateWithLifecycle()
+    LaunchedEffect(sharedLink) {
+        if (sharedLink != null && backStack.lastOrNull() != Articles) backStack.add(Articles)
+    }
 
     NavDisplay(
         backStack = backStack,
@@ -83,11 +94,8 @@ fun MainNavigation(shellViewModel: ShellViewModel = hiltViewModel()) {
                     onOpenSettings = { push(Settings) },
                     onOpenSetup = { push(Setup) },
                     onOpenConnection = { push(Connection) },
-                    onOpenSync = { push(Sync) },
+                    onOpenExtras = { push(Extras) },
                     onOpenArticle = { push(Articles) },
-                    onOpenScreensaver = { push(Screensaver) },
-                    onOpenFonts = { push(Fonts) },
-                    onOpenDictionaries = { push(Dictionaries) },
                     onOpenBookSources = { push(BookSources) },
                     onOpenCatalog = { id, url -> push(CatalogRoute(id, url)) },
                     onOpenKindleReady = { push(KindleReady) }
@@ -142,6 +150,16 @@ fun MainNavigation(shellViewModel: ShellViewModel = hiltViewModel()) {
                 )
             }
             entry<BookSources> { BookSourcesScreen(Modifier.safeDrawingPadding(), onBack = pop) }
+            entry<Extras> {
+                ExtrasScreen(
+                    modifier = Modifier.safeDrawingPadding(),
+                    onBack = pop,
+                    onNavigateToScreensaver = { push(Screensaver) },
+                    onNavigateToFonts = { push(Fonts) },
+                    onNavigateToDictionaries = { push(Dictionaries) },
+                    onNavigateToHighlights = { push(Sync) },
+                )
+            }
             entry<Screensaver> { ScreensaverScreen(Modifier.safeDrawingPadding(), onBack = pop) }
             entry<Fonts> { FontsScreen(Modifier.safeDrawingPadding(), onBack = pop) }
             entry<Dictionaries> { DictionariesScreen(Modifier.safeDrawingPadding(), onBack = pop) }
