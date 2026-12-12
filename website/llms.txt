@@ -4,7 +4,7 @@
 
 PageDrop is a phone-first companion for jailbroken Kindles running KOReader. You share or pick a book on your phone, PageDrop converts it if needed, fixes its title, author and cover, and sends it to the Kindle through KOReader's built-in SSH server. Nothing extra is installed on the Kindle.
 
-Background: on May 20, 2026 Amazon stopped Kindle Store access (buying, borrowing, downloading) on every Kindle and Fire tablet released in 2012 or earlier: Kindle 1 and 2, Kindle DX, Kindle Keyboard, Kindle 4 and 5, Kindle Touch and the first Kindle Paperwhite. Books already on those devices still work and sideloading still works. Amazon says Send to Kindle no longer works on them either, so USB is the only official way to add your own books. Many owners jailbreak them and install KOReader; PageDrop is the phone app for getting books onto them afterwards, and it is not limited to those models.
+Background: on May 20, 2026 Amazon stopped Kindle Store access (buying, borrowing, downloading) on every Kindle and Fire tablet released in 2012 or earlier: Kindle 1 and 2, Kindle DX, Kindle Keyboard, Kindle 4 and 5, Kindle Touch and the first Kindle Paperwhite. Books already on those devices still work and sideloading still works. Many owners jailbreak them and install KOReader; PageDrop is the phone app for getting books onto them afterwards, and it is not limited to those models.
 
 ## What it does
 

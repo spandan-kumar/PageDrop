@@ -28,9 +28,6 @@ PageDrop is an Android app that sends books over Wi-Fi to any jailbroken Kindle 
 
 On May 20, 2026, every Kindle and Fire tablet released in 2012 or earlier lost the ability to buy, borrow or download Kindle Store content on the device. Books already on them stay. Sideloading still works. Perfectly good e-readers, some of them in drawers, some still in people's hands, can no longer get anything from the store on their own.
 
-<!-- VERIFY: Amazon Send to Kindle wording -->
-Amazon says [Send to Kindle](https://www.amazon.com/gp/help/customer/display.html?nodeId=TRXsYxKJr4WTdsVs2P) no longer works on them either, so a USB cable is the only official way to add your own books.
-
 They still read fine. A jailbroken Kindle running KOReader is a fine reader for the rest of its life, but getting books onto it meant cables, desktop tools and shell commands. PageDrop turns that into one app on your phone. It was built on a 2012 Kindle Paperwhite (firmware 5.6.1.1). Other jailbroken Kindles running KOReader should work too; see [tested devices](#tested-devices).
 
 ## What it does
