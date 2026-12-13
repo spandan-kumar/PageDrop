@@ -132,7 +132,7 @@ object DeviceCommandRunner {
         "for d in $BOOK_FOLDERS; do",
         "  [ -d \"\$d\" ] || continue",
         "  find \"\$d\" -maxdepth 2 -type f \\( -iname '*.azw*' -o -iname '*.mobi' -o -iname '*.pdf' " +
-            "-o -iname '*.epub' -o -iname '*.txt' -o -iname '*.prc' \\) 2>/dev/null | while read -r f; do",
+            "-o -iname '*.epub' -o -iname '*.txt' -o -iname '*.prc' -o -iname '*.fb2' -o -iname '*.cbz' -o -iname '*.djvu' \\) 2>/dev/null | while read -r f; do",
         "    case \"\$f\" in *.sdr/*) continue;; esac",
         "    echo \"FILE|\$(wc -c < \"\$f\" | tr -d ' ')|\$f\"",
         "  done",

@@ -19,6 +19,13 @@ class KindleDeleteTest {
         }
     }
 
+    @Test fun koreaderOnlyFormatsAreDeletable() {
+        listOf("/mnt/us/documents/test-tale.fb2", "/mnt/us/Books/Saga 1.cbz", "/mnt/us/Books/Atlas.djvu").forEach {
+            assertTrue(it, KindleDelete.isDeletableBookPath(it, setOf(it)))
+        }
+        assertFalse(KindleDelete.isDeletableBookPath("/mnt/us/documents/cover.jpg", setOf("/mnt/us/documents/cover.jpg")))
+    }
+
     @Test fun epubInKoreaderFolderIsDeletableButNotOutsideKnownFolders() {
         val epub = "/mnt/us/Books/Dune - Frank Herbert.epub"
         assertTrue(KindleDelete.isDeletableBookPath(epub, setOf(epub)))
