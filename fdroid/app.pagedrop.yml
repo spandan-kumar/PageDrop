@@ -63,7 +63,16 @@ Builds:
     gradleprops:
       - PAGEDROP_GOOGLE_BOOKS_DEFAULT=false
 
+  - versionName: 0.10.0
+    versionCode: 23
+    commit: 782f00e026102b08b7b67fd16768a3b910258320
+    subdir: app
+    gradle:
+      - yes
+    gradleprops:
+      - PAGEDROP_GOOGLE_BOOKS_DEFAULT=false
+
 AutoUpdateMode: Version
 UpdateCheckMode: Tags
-CurrentVersion: 0.9.8
-CurrentVersionCode: 22
+CurrentVersion: 0.10.0
+CurrentVersionCode: 23
