@@ -62,18 +62,19 @@ class SetupViewModel @Inject constructor(
 
     @Volatile private var passwordEdited = false
 
+    /** Blocking work (Keystore) runs here; tests replace it with their test dispatcher. */
+    internal var ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+
     init {
-        // Decrypting the saved password uses the Keystore, so it stays off the main thread.
+        // Decrypting the saved password uses the Keystore, so it stays off the main thread. Declared above so it is
+        // set before this launch runs; tests swap it before their dispatcher starts the coroutine.
         viewModelScope.launch {
-            val saved = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { kindleSettings.password }
+            val saved = kotlinx.coroutines.withContext(ioDispatcher) { kindleSettings.password }
             if (!passwordEdited) _state.update { it.copy(password = saved) }
         }
     }
 
     private var scanJob: Job? = null
-
-    /** Blocking work (Keystore) runs here; tests replace it with their test dispatcher. */
-    internal var ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 
     /** SSH login check, replaceable in tests so no socket is opened. */
     internal var connectionTest: suspend (String, Int, String, String) -> Result<Unit> =
