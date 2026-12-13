@@ -1,0 +1,4 @@
+- Standard Ebooks downloads work again (their site now shows a "download started" page first)
+- Search marks only the edition you actually have as "In your library", not every edition with the same title
+- Tapping another edition downloads it instead of sending your copy
+- New store screenshots
