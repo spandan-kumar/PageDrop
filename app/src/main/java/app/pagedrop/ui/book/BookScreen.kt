@@ -150,12 +150,13 @@ fun BookScreen(
         if (uri != null) screenScope.launch { startAdd(uri) }
     }
 
-    // A single file shared to PageDrop opens the same Add book sheet as picking one.
+    // A single file shared to PageDrop opens the same Add book sheet as picking one. Consuming the share changes
+    // this effect's key and cancels it, so the (suspending) name lookup runs in the screen's scope instead.
     val sharedUri by viewModel.pendingSharedUri.collectAsStateWithLifecycle()
     LaunchedEffect(sharedUri) {
         sharedUri?.let { uri ->
             viewModel.consumeSharedUri(uri)
-            startAdd(uri)
+            screenScope.launch { startAdd(uri) }
         }
     }
 
