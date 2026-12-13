@@ -5,6 +5,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -332,17 +333,20 @@ internal fun sendStatus(isConverting: Boolean, progress: SendProgress?): SendSta
 @Composable
 internal fun SendStatusStrip(isConverting: Boolean, progress: SendProgress?, modifier: Modifier = Modifier) {
     val status = sendStatus(isConverting, progress) ?: return
-    HairlineCard(modifier = modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(status.line, style = MaterialTheme.typography.bodyMedium, maxLines = 2)
-            status.detail?.let {
-                Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            val fraction = status.fraction
-            if (fraction != null) {
-                LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth().height(2.dp))
-            } else {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(2.dp))
+    // Solid backdrop: the strip floats over the scrolling list, and the card itself is translucent.
+    Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)) {
+        HairlineCard(modifier = modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(status.line, style = MaterialTheme.typography.bodyMedium, maxLines = 2)
+                status.detail?.let {
+                    Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                val fraction = status.fraction
+                if (fraction != null) {
+                    LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth().height(2.dp))
+                } else {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(2.dp))
+                }
             }
         }
     }

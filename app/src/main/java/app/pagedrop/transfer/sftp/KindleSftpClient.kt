@@ -97,6 +97,7 @@ object KindleSftpClient {
 
             val createdDirectories = mutableSetOf<String>()
 
+            var bytesWritten = 0L
             books.forEachIndexed { index, book ->
                 val destinationDirectories = destinationsFor(book, directories)
                 destinationDirectories.filter { createdDirectories.add(it) }.forEach { dir ->
@@ -127,6 +128,7 @@ object KindleSftpClient {
                             "Kindle could not verify $remoteFileName in $destinationDirectory"
                         )
                     }
+                    bytesWritten += remoteSize
                 }
 
                 thumbnailBytes[book.uid]?.let { tBytes ->
@@ -148,12 +150,17 @@ object KindleSftpClient {
             val syncChannel = session.openChannel("exec") as ChannelExec
             syncChannel.setCommand("sync")
             syncChannel.connect()
-            var syncElapsed = 0
-            while (!syncChannel.isClosed && syncElapsed < 5000) {
+            val syncLimit = syncWaitMillis(bytesWritten)
+            var syncElapsed = 0L
+            while (!syncChannel.isClosed && syncElapsed < syncLimit) {
                 Thread.sleep(100)
                 syncElapsed += 100
             }
-            if (!syncChannel.isClosed || syncChannel.exitStatus != 0) {
+            // Every copy already matched its size on the Kindle, so a sync that is merely slow (old flash, big
+            // batches) is not a failure: it keeps flushing on the Kindle. Only a sync that ran and failed is.
+            if (!syncChannel.isClosed) {
+                Log.w(TAG, "sync still running after ${syncLimit}ms for $bytesWritten bytes; files were verified")
+            } else if (syncChannel.exitStatus != 0) {
                 syncChannel.disconnect()
                 throw IllegalStateException("Kindle did not finish saving the transferred files")
             }
@@ -184,6 +191,13 @@ object KindleSftpClient {
             session?.disconnect()
         }
     }
+
+    /**
+     * How long to wait for `sync` after writing [bytesWritten] bytes: 10 s, plus a second per MB written, up to a
+     * minute. A 2012 Paperwhite needed more than 5 s to flush a 30 MB batch.
+     */
+    internal fun syncWaitMillis(bytesWritten: Long): Long =
+        (10_000L + bytesWritten / 1_000_000L * 1_000L).coerceAtMost(60_000L)
 
     /**
      * Counts the bytes JSch reports for one book across all its copies and passes them on, at most once per

@@ -159,6 +159,13 @@ class KindleSftpClientTest {
             KindleSftpClient.destinationsFor(book("EPUB"), listOf("/mnt/us/documents"))
         )
     }
+
+    @Test
+    fun syncWaitMillis_growsWithBytesWritten_upToAMinute() {
+        assertEquals(10_000L, KindleSftpClient.syncWaitMillis(0))
+        assertEquals(40_000L, KindleSftpClient.syncWaitMillis(30_000_000))
+        assertEquals(60_000L, KindleSftpClient.syncWaitMillis(500_000_000))
+    }
 }
 
 private fun runBlocking(block: suspend () -> Unit) {
