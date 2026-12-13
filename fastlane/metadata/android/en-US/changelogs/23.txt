@@ -1,0 +1,6 @@
+- Send-first library: pick books, send them, watch progress in one strip
+- Sends keep going when you leave the app, with progress in a notification
+- Several books at once, and big batches no longer fail on older Kindles
+- Share files or links from other apps straight into PageDrop
+- Kindle tab: battery, space, books on the Kindle (now incl. FB2, CBZ, DJVU), Extras
+- Setup and sharing fixes
