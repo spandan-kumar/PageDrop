@@ -56,7 +56,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.pagedrop.data.local.database.Book
 import app.pagedrop.discover.BookResult
 import app.pagedrop.discover.CatalogItem
-import app.pagedrop.discover.SourceKind
 import app.pagedrop.ui.components.HairlineCard
 import app.pagedrop.ui.theme.BookSerif
 
@@ -78,6 +77,7 @@ fun CatalogScreen(
     LaunchedEffect(catalogId, feedUrl) { viewModel.start(catalogId, feedUrl) }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val library by discover.libraryBooks.collectAsStateWithLifecycle()
+    val selectedLibraryBook by discover.selectedLibraryBook.collectAsStateWithLifecycle()
     val selected by discover.selected.collectAsStateWithLifecycle()
     val action by discover.action.collectAsStateWithLifecycle()
     val chosen by discover.chosenOption.collectAsStateWithLifecycle()
@@ -137,7 +137,7 @@ fun CatalogScreen(
                         listState = listState,
                         library = library,
                         onFolder = viewModel::openFolder,
-                        onBook = { keyboard?.hide(); discover.select(it) },
+                        onBook = { result, libraryBook -> keyboard?.hide(); discover.select(result, libraryBook) },
                         onLoadMore = viewModel::loadMore,
                     )
                 }
@@ -150,10 +150,9 @@ fun CatalogScreen(
             result = result,
             action = action,
             chosen = chosen,
-            libraryBook = if (result.source == SourceKind.WEBSITE) null else library.firstOrNull { matchesLibraryBook(result, it) },
+            libraryBook = selectedLibraryBook,
             keepOriginal = SendFormatDecision.decide(
-                library.firstOrNull { result.source != SourceKind.WEBSITE && matchesLibraryBook(result, it) }?.format
-                    ?: chosen?.format?.name.orEmpty(),
+                selectedLibraryBook?.format ?: chosen?.format?.name.orEmpty(),
                 sendFormat,
                 keepOverride,
             ) == SendPlan.KeepOriginal,
@@ -220,7 +219,7 @@ private fun ItemList(
     listState: LazyListState,
     library: List<Book>,
     onFolder: (CatalogItem.Folder) -> Unit,
-    onBook: (BookResult) -> Unit,
+    onBook: (BookResult, Book?) -> Unit,
     onLoadMore: () -> Unit,
 ) {
     // Near the end of the list: fetch the next page (until a failure puts the "Load more" row there instead).
@@ -233,6 +232,8 @@ private fun ItemList(
     LaunchedEffect(nearEnd, level.nextUrl, level.items.size, level.moreFailed, level.loadingMore) {
         if (nearEnd && level.nextUrl != null && !level.moreFailed && !level.loadingMore) onLoadMore()
     }
+    val books = level.items.filterIsInstance<CatalogItem.Book>().map { it.result }
+    val inLibrary = remember(books, library) { libraryMatches(books, library) }
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
@@ -249,8 +250,8 @@ private fun ItemList(
                 is CatalogItem.Folder -> FolderRow(item) { onFolder(item) }
                 is CatalogItem.Book -> BookRow(
                     result = item.result,
-                    inLibrary = library.any { matchesLibraryBook(item.result, it) },
-                    onClick = { onBook(item.result) },
+                    inLibrary = item.result.id in inLibrary,
+                    onClick = { onBook(item.result, inLibrary[item.result.id]) },
                 )
             }
         }

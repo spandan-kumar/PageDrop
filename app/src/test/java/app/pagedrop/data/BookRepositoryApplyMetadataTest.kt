@@ -26,6 +26,7 @@ class BookRepositoryApplyMetadataTest {
         override suspend fun deleteBook(item: Book) { calls += "delete:${item.uid}" }
         override suspend fun markTransferred(ids: List<Int>, timestamp: Long) {}
         override suspend fun clearTransferred(ids: List<Int>) {}
+        override suspend fun updateSourceId(uid: Int, sourceId: String) {}
         override suspend fun updateLastTransferred(uid: Int, timestamp: Long) {}
         override suspend fun updateCoverAndUuid(uid: Int, coverPath: String?, kindleUuid: String) {}
         override suspend fun updateMetadata(uid: Int, title: String, author: String, coverPath: String?) { calls += "update:$uid:$title:$author" }

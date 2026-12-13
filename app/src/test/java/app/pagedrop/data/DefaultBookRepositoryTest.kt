@@ -115,6 +115,7 @@ private class FakeBookDao : BookDao {
 
     override suspend fun markTransferred(ids: List<Int>, timestamp: Long) {}
     override suspend fun clearTransferred(ids: List<Int>) {}
+    override suspend fun updateSourceId(uid: Int, sourceId: String) {}
     override suspend fun updateLastTransferred(uid: Int, timestamp: Long) {
         lastTransferredUid = uid
         transferredUids.add(uid)

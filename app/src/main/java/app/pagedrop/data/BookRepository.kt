@@ -98,6 +98,9 @@ interface BookRepository {
      */
     suspend fun convertImported(book: Book): Book = book
 
+    /** Records which search result [uid] was downloaded from, so search shows only that edition as in the library. */
+    suspend fun setSourceId(uid: Int, sourceId: String) {}
+
     /**
      * [addBook] then, when any of [title]/[author]/[coverPath] is given, [applyMetadata] if [embed] (the user edited
      * the details, or the file is Kindle-native), else [updateBookMetadata]: library entry only, file untouched.
@@ -650,6 +653,10 @@ class DefaultBookRepository @Inject constructor(
         runCatching { bookDao.deleteBook(book) }
         if (source.absolutePath != converted.filePath) source.delete()
         converted
+    }
+
+    override suspend fun setSourceId(uid: Int, sourceId: String) = withContext(Dispatchers.IO) {
+        bookDao.updateSourceId(uid, sourceId)
     }
 
     override suspend fun addBookFromFile(book: Book): Long {

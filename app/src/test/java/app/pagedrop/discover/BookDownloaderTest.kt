@@ -40,6 +40,48 @@ class BookDownloaderTest {
         assertTrue(progress.zipWithNext().all { (a, b) -> (a ?: 0f) <= (b ?: 0f) })
     }
 
+    private fun startedPage(refresh: String) = """<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE html><html><head><title>Your Download Has Started!</title>
+<meta http-equiv="refresh" content="0; url=$refresh" /></head><body>...</body></html>""".toByteArray()
+
+    @Test
+    fun followsStandardEbooksDownloadStartedPageToTheTokenFile() {
+        val url = "https://standardebooks.org/ebooks/a/b/downloads/a_b.azw3?source=download"
+        val http = FakeHttp().apply {
+            streamBytes = linkedMapOf(
+                "download-token" to mobi(3000),
+                "?source=download" to startedPage("/ebooks/a/b/downloads/a_b.azw3?download-token=17.abc&amp;x=1"),
+            )
+        }
+        val file = run(downloader(http), DownloadOption(BookFormat.AZW3, url))
+        assertEquals(3000L, file.length())
+    }
+
+    @Test
+    fun downloadPageRefreshingElsewhere_isNotFollowed() {
+        val d = downloader(FakeHttp())
+        val url = "https://standardebooks.org/ebooks/a/b/downloads/a_b.azw3?source=download"
+        fun target(refresh: String) = d.interstitialTarget(tempFile(startedPage(refresh)), url)
+        assertEquals(
+            "https://standardebooks.org/ebooks/a/b/downloads/a_b.azw3?download-token=1",
+            target("/ebooks/a/b/downloads/a_b.azw3?download-token=1"),
+        )
+        assertNull(target("https://evil.example/ebooks/a/b/downloads/a_b.azw3?download-token=1")) // other host
+        assertNull(target("/ebooks/a/b/downloads/other.azw3?download-token=1")) // other file
+        assertNull(target("http://standardebooks.org/ebooks/a/b/downloads/a_b.azw3?t=1")) // not https
+        assertNull(target("/ebooks/a/b/downloads/a_b.azw3?source=download")) // same URL: would loop
+        assertNull(d.interstitialTarget(tempFile(mobi()), url)) // a real book is left alone
+    }
+
+    @Test
+    fun plainWebPageStillFailsWithTheWebPageMessage() {
+        val http = FakeHttp().apply { streamBytes = mapOf("a.azw3" to "<!DOCTYPE html><html><body>Sign in</body></html>".toByteArray()) }
+        val e = runCatching { run(downloader(http), DownloadOption(BookFormat.AZW3, "https://x/a.azw3")) }.exceptionOrNull()
+        assertTrue(e?.message.orEmpty().contains("web page instead of the book"))
+    }
+
+    private fun tempFile(bytes: ByteArray) = File.createTempFile("page", ".html").apply { writeBytes(bytes); deleteOnExit() }
+
     @Test
     fun azw3ValidatesAsMobiMagic() {
         val http = FakeHttp().apply { streamBytes = mapOf("a.azw3" to mobi()) }

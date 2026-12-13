@@ -36,7 +36,9 @@ data class Book(
     val coverPath: String? = null,
     val kindleUuid: String? = null,
     val addedDate: Long = System.currentTimeMillis(),
-    val lastTransferred: Long? = null
+    val lastTransferred: Long? = null,
+    /** The search result this book was downloaded from ([app.pagedrop.discover.BookResult.id]); null when added from a file. */
+    val sourceId: String? = null,
 )
 
 @Dao
@@ -58,6 +60,9 @@ interface BookDao {
 
     @Query("UPDATE book SET lastTransferred = :timestamp WHERE uid IN (:ids)")
     suspend fun markTransferred(ids: List<Int>, timestamp: Long)
+
+    @Query("UPDATE book SET sourceId = :sourceId WHERE uid = :uid")
+    suspend fun updateSourceId(uid: Int, sourceId: String)
 
     @Query("UPDATE book SET lastTransferred = NULL WHERE uid IN (:ids)")
     suspend fun clearTransferred(ids: List<Int>)
