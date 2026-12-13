@@ -43,6 +43,6 @@ class DatabaseModule {
             appContext,
             AppDatabase::class.java,
             "Book"
-        ).fallbackToDestructiveMigration().build()
+        ).addMigrations(AppDatabase.MIGRATION_3_4).fallbackToDestructiveMigration().build()
     }
 }

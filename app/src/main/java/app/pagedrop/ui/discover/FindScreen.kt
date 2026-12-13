@@ -55,7 +55,6 @@ import app.pagedrop.data.SendPlan
 import app.pagedrop.data.local.database.Book
 import app.pagedrop.discover.BookResult
 import app.pagedrop.discover.SourceError
-import app.pagedrop.discover.SourceKind
 import app.pagedrop.ui.components.HairlineCard
 import app.pagedrop.ui.theme.BookSerif
 import coil.compose.SubcomposeAsyncImage
@@ -91,6 +90,7 @@ fun FindScreen(
     val recent by viewModel.recent.collectAsStateWithLifecycle()
     val catalogs by viewModel.catalogs.collectAsStateWithLifecycle()
     val library by viewModel.libraryBooks.collectAsStateWithLifecycle()
+    val selectedLibraryBook by viewModel.selectedLibraryBook.collectAsStateWithLifecycle()
     val selected by viewModel.selected.collectAsStateWithLifecycle()
     val action by viewModel.action.collectAsStateWithLifecycle()
     val chosen by viewModel.chosenOption.collectAsStateWithLifecycle()
@@ -173,6 +173,7 @@ fun FindScreen(
             }
 
             val results = search.results
+            val inLibrary = remember(results, library) { libraryMatches(results?.results.orEmpty(), library) }
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
@@ -191,8 +192,8 @@ fun FindScreen(
                         ResultRow(
                             result = r,
                             bestLabel = formatChipLabel(viewModel.bestFormat(r), sendFormat),
-                            inLibrary = library.any { matchesLibraryBook(r, it) },
-                            onClick = { keyboard?.hide(); viewModel.select(r) },
+                            inLibrary = r.id in inLibrary,
+                            onClick = { keyboard?.hide(); viewModel.select(r, inLibrary[r.id]) },
                         )
                     }
                     results != null && results.catalogMenus.isNotEmpty() -> Unit
@@ -255,10 +256,9 @@ fun FindScreen(
                 result = result,
                 action = action,
                 chosen = chosen,
-                libraryBook = if (result.source == SourceKind.WEBSITE) null else library.firstOrNull { matchesLibraryBook(result, it) },
+                libraryBook = selectedLibraryBook,
                 keepOriginal = SendFormatDecision.decide(
-                    library.firstOrNull { result.source != SourceKind.WEBSITE && matchesLibraryBook(result, it) }?.format
-                        ?: chosen?.format?.name.orEmpty(),
+                    selectedLibraryBook?.format ?: chosen?.format?.name.orEmpty(),
                     sendFormat,
                     keepOverride,
                 ) == SendPlan.KeepOriginal,

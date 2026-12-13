@@ -12,6 +12,7 @@ import app.pagedrop.discover.CatalogSearch
 import app.pagedrop.discover.OpdsCatalog
 import app.pagedrop.discover.DownloadOption
 import app.pagedrop.discover.SearchResults
+import app.pagedrop.discover.SourceKind
 import app.pagedrop.discover.SourceSettings
 import app.pagedrop.discover.TextUtil
 import androidx.lifecycle.ViewModel
@@ -149,6 +150,23 @@ internal fun withRecent(current: List<String>, query: String): List<String> {
 
 internal fun normalizeForMatch(text: String): String =
     TextUtil.words(text).joinToString(" ")
+
+/**
+ * Which library book each of [results] is, by result id. A book downloaded from search knows its result
+ * ([Book.sourceId]), so only that exact edition matches. A book added from a file (or before sources were kept)
+ * matches by [matchesLibraryBook], but claims only the first such result in [results], not every edition with
+ * the same title and author. Website results never match: a filename guess must not stand for a library book.
+ */
+internal fun libraryMatches(results: List<BookResult>, library: List<Book>): Map<String, Book> {
+    val candidates = results.filter { it.source != SourceKind.WEBSITE }
+    val matches = LinkedHashMap<String, Book>()
+    val bySource = library.filter { it.sourceId != null }.associateBy { it.sourceId }
+    candidates.forEach { r -> bySource[r.id]?.let { matches[r.id] = it } }
+    library.filter { it.sourceId == null }.forEach { book ->
+        candidates.firstOrNull { it.id !in matches && matchesLibraryBook(it, book) }?.let { matches[it.id] = book }
+    }
+    return matches
+}
 
 /** Same book when titles match and the authors match (or one side doesn't know its author). */
 internal fun matchesLibraryBook(result: BookResult, book: Book): Boolean {

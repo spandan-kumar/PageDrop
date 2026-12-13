@@ -141,13 +141,27 @@ class DiscoverViewModel @Inject constructor(
 
     fun bestFormat(result: BookResult) = finder.bestOption(result)?.format
 
-    fun libraryMatch(result: BookResult): Book? = _libraryBooks.value.firstOrNull { matchesLibraryBook(result, it) }
+    /**
+     * The library book [result] stands for, judged among the search results on show (see [libraryMatches]), so a
+     * book added from a file is the first matching edition only, not every one.
+     */
+    fun libraryMatch(result: BookResult): Book? {
+        val shown = _search.value.results?.results.orEmpty()
+        val context = if (shown.any { it.id == result.id }) shown else listOf(result)
+        return libraryMatches(context, _libraryBooks.value)[result.id]
+    }
+
+    private val _selectedLibraryBook = MutableStateFlow<Book?>(null)
+    /** The library copy of the selected result, if it has one; the sheet sends that instead of downloading. */
+    val selectedLibraryBook: StateFlow<Book?> = _selectedLibraryBook.asStateFlow()
 
     // ── Result sheet ──
 
-    fun select(result: BookResult) {
+    /** Opens the sheet for [result]; [libraryBook] is the screen's own match for it, so row and sheet agree. */
+    fun select(result: BookResult, libraryBook: Book? = libraryMatch(result)) {
         actionJob?.cancel()
         importedBook = null
+        _selectedLibraryBook.value = libraryBook
         _keepOverride.value = null
         _action.value = ActionState.Idle
         _selected.value = result
@@ -187,6 +201,7 @@ class DiscoverViewModel @Inject constructor(
         actionJob?.cancel()
         actionJob = null
         importedBook = null
+        _selectedLibraryBook.value = null
         _keepOverride.value = null
         _selected.value = null
         _chosenOption.value = null
@@ -215,7 +230,9 @@ class DiscoverViewModel @Inject constructor(
             try {
                 // Already in the library: no download, just (convert and) send.
                 // Filename guesses from a website must never select an existing edition automatically.
-                var book = importedBook ?: if (result.source == SourceKind.WEBSITE) null else libraryMatch(result)
+                val inLibrary = _selectedLibraryBook.value?.takeIf { sel -> _libraryBooks.value.any { it.uid == sel.uid } }
+                var book = importedBook ?: if (result.source == SourceKind.WEBSITE) null else inLibrary
+                val downloaded = book == null || book === importedBook
                 if (book == null) {
                     _action.value = ActionState.Working(WorkStage.Preparing)
                     val resolved = if (result.needsResolve && result.options.isEmpty()) finder.resolve(result) else result
@@ -228,6 +245,8 @@ class DiscoverViewModel @Inject constructor(
                     }
                     stage = "import"
                     book = bookRepository.importDownloaded(file, resolved.title, resolved.author, resolved.coverUrl)
+                    // Recorded now too, so a download whose conversion then fails still knows its edition.
+                    if (result.source != SourceKind.WEBSITE) runCatching { bookRepository.setSourceId(book.uid, result.id) }
                     importedBook = book
                 }
                 // Keep = no conversion at all (no on-phone work, no server, no upload prompt); Convert applies to Add to library too.
@@ -236,6 +255,12 @@ class DiscoverViewModel @Inject constructor(
                     stage = "convert"
                     _action.value = ActionState.Working(WorkStage.Converting)
                     book = bookRepository.convertImported(book)
+                    importedBook = book
+                }
+                // Remember the exact edition, so search marks only this result as in the library.
+                if (downloaded && result.source != SourceKind.WEBSITE) {
+                    runCatching { bookRepository.setSourceId(book.uid, result.id) }
+                    book = book.copy(sourceId = result.id)
                     importedBook = book
                 }
                 _action.value = ActionState.Finished(book, send)

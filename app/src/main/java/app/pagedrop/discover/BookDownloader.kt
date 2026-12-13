@@ -42,6 +42,9 @@ class BookDownloader internal constructor(
             val temp = File(downloadsDir, "dl_${System.nanoTime()}.part")
             try {
                 stream(result, option, temp, onProgress)
+                // Some sites (Standard Ebooks) answer with a "Your download has started" page that refreshes to the
+                // same file with a one-time token. Follow that once; any other web page still fails validation.
+                interstitialTarget(temp, option.url)?.let { next -> stream(result, option.copy(url = next), temp, onProgress) }
                 validate(temp, option.format)
                 val name = BookFileMetadataEmbedder.fileNameFor(result.title, result.author, option.format.extension)
                 val target = File(downloadsDir, name).also { if (it.exists()) it.delete() }
@@ -109,6 +112,28 @@ class BookDownloader internal constructor(
         return credentials(catalogId, url)
     }
 
+    /**
+     * The URL a small "download started" web page in [file] refreshes to, when that is the very file [requestUrl]
+     * asked for (same https host and path, only the query differs); otherwise null.
+     */
+    internal fun interstitialTarget(file: File, requestUrl: String): String? {
+        if (file.length() !in 1..INTERSTITIAL_MAX_BYTES) return null
+        val page = file.readText(Charsets.UTF_8)
+        if (!page.trimStart().let { it.startsWith("<", ignoreCase = true) }) return null
+        val tag = META_TAG.findAll(page).map { it.value }.firstOrNull { REFRESH.containsMatchIn(it) } ?: return null
+        val target = REFRESH_URL.find(tag)?.groupValues?.get(1)?.trim()?.replace("&amp;", "&") ?: return null
+        return try {
+            val from = java.net.URI(requestUrl)
+            val to = from.resolve(target)
+            to.toString().takeIf {
+                to.scheme.equals("https", true) && from.scheme.equals("https", true) &&
+                    to.host.equals(from.host, true) && to.rawPath == from.rawPath && to.rawQuery != from.rawQuery
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     internal fun validate(file: File, format: BookFormat) {
         val head = ByteArray(4096)
         val read = file.inputStream().use { it.read(head).coerceAtLeast(0) }
@@ -160,5 +185,9 @@ class BookDownloader internal constructor(
 
     companion object {
         const val MAX_BYTES = 300L * 1024 * 1024
+        private const val INTERSTITIAL_MAX_BYTES = 256L * 1024
+        private val META_TAG = Regex("<meta\\b[^>]*>", RegexOption.IGNORE_CASE)
+        private val REFRESH = Regex("http-equiv\\s*=\\s*[\"']?refresh", RegexOption.IGNORE_CASE)
+        private val REFRESH_URL = Regex("content\\s*=\\s*[\"']\\s*\\d+\\s*;\\s*url\\s*=\\s*([^\"']+)[\"']", RegexOption.IGNORE_CASE)
     }
 }

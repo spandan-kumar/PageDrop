@@ -118,6 +118,11 @@ class DiscoverViewModelTest {
         override suspend fun markTransferred(uid: Int) {}
         override suspend fun markTransferredBookIds(uids: List<Int>) {}
         override suspend fun updateBookMetadata(book: Book, title: String, author: String, coverPath: String?): Book = book
+        val sourceIds = mutableMapOf<Int, String>()
+        override suspend fun setSourceId(uid: Int, sourceId: String) {
+            sourceIds[uid] = sourceId
+            books.value = books.value.map { if (it.uid == uid) it.copy(sourceId = sourceId) else it }
+        }
     }
 
     private val created = mutableListOf<DiscoverViewModel>()
@@ -418,6 +423,82 @@ class DiscoverViewModelTest {
         advanceUntilIdle()
         assertEquals(0, fetcher.calls)
         assertEquals(3, (vm.action.value as ActionState.Finished).book.uid)
+    }
+
+    private fun libraryBook(uid: Int, title: String, author: String, sourceId: String? = null) =
+        Book(uid = uid, title = title, author = author, fileName = "f", filePath = "/f", format = "AZW3", fileSize = 1, sourceId = sourceId)
+
+    @Test
+    fun bookFromAFile_marksOnlyTheFirstMatchingEdition() {
+        val editions = listOf(
+            result(id = "standard_ebooks:mary-shelley/frankenstein", title = "Frankenstein", author = "Mary Shelley"),
+            result(id = "open_library:1963", title = "Frankenstein", author = "Mary Shelley"),
+            result(id = "open_library:1816", title = "Frankenstein", author = "Mary Shelley"),
+        )
+        val matches = libraryMatches(editions, listOf(libraryBook(1, "Frankenstein", "Mary Shelley")))
+        assertEquals(setOf("standard_ebooks:mary-shelley/frankenstein"), matches.keys)
+    }
+
+    @Test
+    fun bookFromSearch_marksOnlyItsOwnEdition_evenWhenAnotherIsListedFirst() {
+        val editions = listOf(
+            result(id = "standard_ebooks:mary-shelley/frankenstein", title = "Frankenstein", author = "Mary Shelley"),
+            result(id = "open_library:1963", title = "Frankenstein", author = "Mary Shelley"),
+        )
+        val book = libraryBook(1, "Frankenstein", "Mary Shelley", sourceId = "open_library:1963")
+        assertEquals(mapOf("open_library:1963" to book), libraryMatches(editions, listOf(book)))
+        // Its edition isn't in these results: no other edition stands in for it.
+        assertTrue(libraryMatches(editions.take(1), listOf(book)).isEmpty())
+    }
+
+    @Test
+    fun twoCopiesFromFiles_claimTwoEditions_andSearchCopiesComeFirst() {
+        val editions = listOf(
+            result(id = "a", title = "Dracula", author = "Bram Stoker"),
+            result(id = "b", title = "Dracula", author = "Bram Stoker"),
+            result(id = "c", title = "Dracula", author = "Bram Stoker"),
+        )
+        val fromSearch = libraryBook(1, "Dracula", "Bram Stoker", sourceId = "a")
+        val fromFile1 = libraryBook(2, "Dracula", "Bram Stoker")
+        val fromFile2 = libraryBook(3, "Dracula", "Bram Stoker")
+        val matches = libraryMatches(editions, listOf(fromFile1, fromSearch, fromFile2))
+        assertEquals(listOf(1, 2, 3), listOf("a", "b", "c").map { matches.getValue(it).uid })
+    }
+
+    @Test
+    fun websiteResults_neverMatchTheLibrary() {
+        val web = result(id = "website:x", title = "Dracula", author = "Bram Stoker").copy(source = SourceKind.WEBSITE)
+        assertTrue(libraryMatches(listOf(web), listOf(libraryBook(1, "Dracula", "Bram Stoker"))).isEmpty())
+    }
+
+    @Test
+    fun downloadRemembersItsEdition_soSearchMarksOnlyThatOne() = runTest(dispatcher) {
+        val repo = FakeRepo()
+        val vm = vm(repo)
+        advanceUntilIdle()
+        val chosen = result(id = "gutenberg:84", title = "Frankenstein", author = "Mary Shelley", options = listOf(azw3))
+        vm.select(chosen)
+        vm.addToLibrary()
+        advanceUntilIdle()
+        assertEquals("gutenberg:84", repo.sourceIds[10])
+        assertEquals("gutenberg:84", (vm.action.value as ActionState.Finished).book.sourceId)
+        val other = result(id = "gutenberg:42324", title = "Frankenstein", author = "Mary Shelley")
+        assertEquals(setOf("gutenberg:84"), libraryMatches(listOf(other, chosen), repo.books.value).keys)
+    }
+
+    @Test
+    fun anotherEditionOfALibraryBook_isDownloadedNotSwapped() = runTest(dispatcher) {
+        val repo = FakeRepo(listOf(libraryBook(3, "Frankenstein", "Mary Shelley", sourceId = "gutenberg:84")))
+        val vm = vm(repo)
+        advanceUntilIdle()
+        val other = result(id = "open_library:1963", title = "Frankenstein", author = "Mary Shelley", options = listOf(azw3))
+        assertNull(vm.libraryMatch(other))
+        vm.select(other)
+        assertNull(vm.selectedLibraryBook.value)
+        vm.sendToKindle()
+        advanceUntilIdle()
+        assertEquals(1, fetcher.calls)
+        assertEquals(10, (vm.action.value as ActionState.Finished).book.uid)
     }
 
     @Test
