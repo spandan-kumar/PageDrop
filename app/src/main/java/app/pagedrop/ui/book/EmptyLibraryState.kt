@@ -23,9 +23,17 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.pagedrop.ui.components.HairlineCard
 
-/** Centred over the background when there are no books at all. */
+/**
+ * Centred over the background when there are no books at all. It carries every add action (send a file, send an
+ * article, find a book), so the library's bottom bar stays hidden here and nothing is shown twice.
+ */
 @Composable
-internal fun EmptyLibraryState(onAddBook: () -> Unit, onFindBook: () -> Unit, modifier: Modifier = Modifier) {
+internal fun EmptyLibraryState(
+    onAddBook: () -> Unit,
+    onFindBook: () -> Unit,
+    modifier: Modifier = Modifier,
+    onOpenArticle: () -> Unit = {},
+) {
     Column(
         modifier = modifier.padding(horizontal = 24.dp),
         verticalArrangement = Arrangement.Center,
@@ -50,18 +58,28 @@ internal fun EmptyLibraryState(onAddBook: () -> Unit, onFindBook: () -> Unit, mo
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "Search for a book above, or add a file you already have",
+                    text = "Send an ebook you already have to your Kindle, or find a free one.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                 )
                 Spacer(Modifier.height(24.dp))
-                Button(onClick = onFindBook, modifier = Modifier.heightIn(min = 48.dp)) {
+                Button(onClick = onAddBook, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("Send a file")
+                }
+                TextButton(onClick = onFindBook, modifier = Modifier.heightIn(min = 48.dp)) {
                     Text("Find a book")
                 }
-                TextButton(onClick = onAddBook, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text("Add file")
+                TextButton(onClick = onOpenArticle, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("Send article")
                 }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "You can also share any ebook to PageDrop from another app.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
             }
         }
     }

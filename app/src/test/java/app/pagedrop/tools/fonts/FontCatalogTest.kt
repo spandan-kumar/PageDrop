@@ -16,7 +16,6 @@ class FontCatalogTest {
         assertTrue(ids.contains("chareink6"))
         assertTrue(ids.contains("open_dyslexic"))
         assertTrue(ids.contains("bitter"))
-        assertTrue(ids.contains("bookerly"))
     }
 
     @Test
@@ -37,11 +36,13 @@ class FontCatalogTest {
     }
 
     @Test
-    fun bookerly_isListedButNotDownloadable() {
-        val bookerly = FontCatalog.items.find { it.id == "bookerly" }
-        assertNotNull(bookerly)
-        assertEquals("", bookerly!!.url)
-        assertTrue(bookerly.targetDirectories.isEmpty())
+    fun everyFont_isInstallable() {
+        // Nothing listed that can't be installed (the old "Bookerly (Note)" entry is gone).
+        assertFalse(FontCatalog.items.any { it.id == "bookerly" })
+        FontCatalog.items.forEach { font ->
+            assertTrue("${font.id}: no URL", font.url.isNotBlank())
+            assertTrue("${font.id}: no KOReader folder", font.targetDirectories.any { "/koreader/" in "$it/" })
+        }
     }
 
     @Test

@@ -11,8 +11,11 @@ class ShellViewModel @Inject constructor(
     private val kindleSettings: KindleSettings,
     pendingSharedFile: PendingSharedFile,
 ) : ViewModel() {
-    /** A file shared to PageDrop that the Library should open in its Add book sheet. */
-    val pendingSharedUri = pendingSharedFile.uri
+    /** True while something shared to PageDrop waits for the Library (a file, several files or a note). */
+    val pendingLibraryShare = pendingSharedFile.forLibrary
+
+    /** A web link shared to PageDrop, waiting for Send article. */
+    val pendingSharedLink = pendingSharedFile.link
 
     /** First run: no Kindle configured and the user has not chosen "Set up later". */
     val needsFirstRunSetup: Boolean

@@ -21,7 +21,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -45,6 +47,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,13 +66,13 @@ import app.pagedrop.ui.shell.ResultBanner
 import app.pagedrop.ui.shell.SectionLabel
 import app.pagedrop.ui.tools.dashboard.DashboardViewModel
 
-/** Kindle tab: connection status, device info, actions, repair recipes, and sync/connection entries. */
+/** Kindle tab: connection status, device info, actions, Extras/connection entries, and (collapsed) repair tools. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun KindleScreen(
     modifier: Modifier = Modifier,
     onOpenSettings: () -> Unit,
-    onOpenSync: () -> Unit,
+    onOpenExtras: () -> Unit,
     onOpenConnection: () -> Unit,
     onOpenSetup: () -> Unit,
     onOpenKindleReady: () -> Unit = {},
@@ -185,26 +188,14 @@ fun KindleScreen(
             }
 
             SectionLabel("More")
-            NavRow("KOReader sync", "Import highlights and reading progress", Icons.Default.Sync, onOpenSync)
+            NavRow("Extras", "Screensavers, fonts, dictionaries and highlights", Icons.Default.Extension, onOpenExtras)
             NavRow("Connection settings", "Address, port and login", Icons.Default.Wifi, onOpenConnection)
 
             if (state.isConfigured && state.reachable == true) {
-                SectionLabel("Repair")
-                viewModel.repairRecipes.forEach { recipe ->
-                    HairlineCard(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(recipe.name, style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                recipe.description,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            TextButton(onClick = { confirmRepair = recipe }) {
-                                Text(if (recipe.dangerous) "Run (advanced)" else "Run", color = MaterialTheme.colorScheme.onSurface)
-                            }
-                        }
-                    }
-                }
+                AdvancedTools(
+                    recipes = viewModel.repairRecipes,
+                    onRun = { confirmRepair = it }
+                )
             }
         }
     }
@@ -265,6 +256,49 @@ fun KindleScreen(
     }
 }
 
+/** Repair recipes behind a collapsed "Advanced tools" header, closed by default. */
+@Composable
+private fun AdvancedTools(
+    recipes: List<DeviceCommandRunner.RepairRecipe>,
+    onRun: (DeviceCommandRunner.RepairRecipe) -> Unit
+) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    TextButton(onClick = { open = !open }, modifier = Modifier.fillMaxWidth()) {
+        Text(
+            "Advanced tools",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f)
+        )
+        Icon(
+            if (open) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+            contentDescription = if (open) "Hide advanced tools" else "Show advanced tools",
+            tint = MaterialTheme.colorScheme.onSurface
+        )
+    }
+    if (!open) return
+    Text(
+        "Fixes for problems on the Kindle itself. Only run one if you have that problem.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    recipes.forEach { recipe ->
+        HairlineCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(recipe.name, style = MaterialTheme.typography.titleSmall)
+                Text(
+                    recipe.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                TextButton(onClick = { onRun(recipe) }) {
+                    Text(if (recipe.dangerous) "Run (advanced)" else "Run", color = MaterialTheme.colorScheme.onSurface)
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun LibraryCheckCard(
     state: DashboardViewModel.DashboardState,
@@ -308,7 +342,8 @@ private fun LibraryCheckCard(
                     }
                     if (report.koreaderRunning) {
                         Text(
-                            "Close KOReader to see new books on the Kindle home screen.",
+                            "New books show on the Kindle home screen after you exit KOReader. " +
+                                "To send books, KOReader needs to be open: its SSH server stops when you exit.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

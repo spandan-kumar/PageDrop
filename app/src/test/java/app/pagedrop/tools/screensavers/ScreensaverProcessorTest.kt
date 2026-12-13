@@ -48,4 +48,22 @@ class ScreensaverProcessorTest {
         assertEquals(2000, result.originalWidth)
         assertEquals(3000, result.originalHeight)
     }
+
+    @Test
+    fun uploadFileName_usesCleanDisplayName() {
+        assertEquals("My_Cat_photo.jpg", ScreensaverProcessor.uploadFileName("My Cat (photo).png"))
+        assertEquals("beach.jpg", ScreensaverProcessor.uploadFileName("beach.jpeg"))
+    }
+
+    @Test
+    fun uploadFileName_fallsBackToTimestamp() {
+        assertEquals("screensaver_42.jpg", ScreensaverProcessor.uploadFileName(null, nowMillis = 42))
+        assertEquals("screensaver_42.jpg", ScreensaverProcessor.uploadFileName("???.png", nowMillis = 42))
+    }
+
+    @Test
+    fun uploadFileName_neverKeepsPathParts() {
+        val name = ScreensaverProcessor.uploadFileName("../../etc/image:1234")
+        assertTrue(name, '/' !in name && ':' !in name && name.endsWith(".jpg"))
+    }
 }

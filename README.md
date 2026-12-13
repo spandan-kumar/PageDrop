@@ -4,7 +4,7 @@
 
 <h1 align="center">PageDrop</h1>
 
-<p align="center"><b>The store closed. The Kindle didn't.</b></p>
+<p align="center"><b>Send any book from your phone to your jailbroken Kindle. No cable, no computer.</b></p>
 
 <p align="center">
   <a href="https://github.com/spandan-kumar/PageDrop/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/spandan-kumar/PageDrop?color=121212&labelColor=efebe1"></a>
@@ -22,38 +22,38 @@
   <a href="https://github.com/spandan-kumar/PageDrop/issues/new/choose">Report a bug</a>
 </p>
 
-PageDrop finds books on your phone and sends them over Wi-Fi to your old, jailbroken Kindle running [KOReader](https://koreader.rocks/). Free, open source, no cable, no Calibre, no permission.
+PageDrop is an Android app that sends books over Wi-Fi to any jailbroken Kindle running [KOReader](https://koreader.rocks/). Free, open source, no cable, no Calibre, no permission.
 
 ## Why
 
 On May 20, 2026, every Kindle and Fire tablet released in 2012 or earlier lost the ability to buy, borrow or download Kindle Store content on the device. Books already on them stay. Sideloading still works. Perfectly good e-readers, some of them in drawers, some still in people's hands, can no longer get anything from the store on their own.
 
-They still read fine. A jailbroken Kindle running KOReader is a fine reader for the rest of its life, but getting books onto it meant cables, desktop tools and shell commands. PageDrop turns that into one app on your phone. It was built and tested on a 2012 Kindle Paperwhite (firmware 5.6.1.1); see [tested devices](#tested-devices).
+They still read fine. A jailbroken Kindle running KOReader is a fine reader for the rest of its life, but getting books onto it meant cables, desktop tools and shell commands. PageDrop turns that into one app on your phone. It was built on a 2012 Kindle Paperwhite (firmware 5.6.1.1). Other jailbroken Kindles running KOReader should work too; see [tested devices](#tested-devices).
 
 ## What it does
 
-- **Find books in the app.** Search Project Gutenberg, Standard Ebooks, free Internet Archive items and your own OPDS catalogs, or browse other book websites in PageDrop's built-in browser and capture downloads right there. Sources for other languages (Hindi and Urdu; Brazilian Portuguese open-access repositories) are grouped under Settings → Book sources → Languages & regions; the ones for your phone's region and languages start on.
-- **Send over Wi-Fi.** Books land in both the Kindle home screen (`/mnt/us/documents`) and KOReader's library (`/mnt/us/Books`).
+- **Send any file.** Share or pick a file on your phone and it goes over Wi-Fi to KOReader's library (`/mnt/us/Books`) in the right format. Formats the Kindle's own reader can open (MOBI, AZW, PDF, TXT) also go to its home screen (`/mnt/us/documents`); an EPUB kept as is goes to KOReader only. Title, author and cover are pulled from the file and open catalogs, then written into the book.
 - **Make PDFs readable.** PDF reflow unwraps broken lines and strips running headers and page numbers, so a text PDF reads like a book on a small screen. It needs PDFs that contain text; it does not OCR scanned pages. Keep scans as PDF.
-- **Fix the details.** Title, author and cover are pulled from the file and open catalogs, then written into the book.
 - **Manage the Kindle.** See what is on it, delete books, save copies back to your phone.
+- **Search free libraries.** Project Gutenberg, Standard Ebooks, free Internet Archive items and your own OPDS catalogs, with a phone keyboard instead of an e-ink one. PageDrop's built-in browser catches downloads from other book websites. Sources for other languages (Hindi and Urdu; Brazilian Portuguese open-access repositories) are grouped under Settings → Book sources → Languages & regions; the ones for your phone's region and languages start on.
 - **Get your Kindle ready.** A walkthrough that hands off to the [Kindle Modding Wiki](https://kindlemodding.org/jailbreak-wizard.html)'s jailbreak wizard.
-- **Extras.** Screensavers, fonts, dictionaries, saved articles, and a read-only import of KOReader highlights and reading progress to your phone.
+- **Extras.** Fonts, dictionaries, screensavers (needs the screensaver hack), saved articles, and a read-only view of KOReader highlights and reading progress (shown in the app; not saved or exported yet).
 - **Conversion server, on by default.** When a book needs converting, PageDrop uploads it to PageDrop's conversion server (Calibre), whose cleanup job deletes it about 24 hours later. PageDrop asks before the first upload. One switch in Settings keeps everything on the phone, and if the server fails PageDrop converts on the phone instead. You can also self-host the server. Details: [What leaves your phone](docs/PRIVACY.md).
 
 ## Tested devices
 
-PageDrop talks to KOReader over SSH, so any jailbroken Kindle that runs KOReader should work. Only one has actually been tested.
+PageDrop talks to KOReader over SSH, so any jailbroken Kindle that runs KOReader should work, newer ones included. One is confirmed and one is reported.
 
 | Kindle | Firmware | Status |
 |---|---|---|
 | Kindle Paperwhite (1st gen, 2012) | 5.6.1.1 | Confirmed |
+| Kindle 5 (2012) | | Reported |
 | Kindle Touch (2011) | | Untested |
 | Kindle 4 (2011) | | Untested |
 | Kindle Keyboard (2010) | | Untested |
 | Later Kindles (2013 on) running KOReader | | Untested |
 
-Tried it on something else? [Open an issue](https://github.com/spandan-kumar/PageDrop/issues/new/choose) or say so on [Discord](https://discord.gg/cfsqhuHVfb) with the model and firmware, and it goes in the table as "Reported".
+Tried it on something else? [Open an issue](https://github.com/spandan-kumar/PageDrop/issues/new/choose) or say so on [Discord](https://discord.gg/cfsqhuHVfb) with the model and firmware, and it goes in the table as "Reported". Reports from 2013-and-later models are especially welcome.
 
 ## Screenshots
 
@@ -81,7 +81,7 @@ The F-Droid and GitHub builds are signed with different keys, so one can't updat
 
 1. Not jailbroken yet? Open **Get your Kindle ready**. Its checklist takes you through the Kindle Modding Wiki's jailbreak wizard, KOReader and blocking updates.
 2. In KOReader, open Tools (cog) → Network → SSH server and switch it on. Keep the Kindle on the same Wi-Fi as your phone.
-3. In PageDrop, tap **Find my Kindle**, then search for a book and send it.
+3. In PageDrop, tap **Find my Kindle**, then share a book to PageDrop (or search for one) and send it.
 
 ## Privacy
 
@@ -89,7 +89,7 @@ No account to create, no analytics, no ads. Your phone talks to your Kindle over
 
 ## Community
 
-PageDrop is made by people who like old Kindles. Come say hi.
+PageDrop is made by people who like Kindles. Come say hi.
 
 - **Chat:** [Discord](https://discord.gg/cfsqhuHVfb) for questions, setup help and show-and-tell.
 - **Ideas and bugs:** [GitHub Issues](https://github.com/spandan-kumar/PageDrop/issues/new/choose).

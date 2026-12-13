@@ -7,18 +7,18 @@ import org.junit.Test
 
 class NavigationKeysTest {
 
-    private val keys = listOf(Main, Setup, Settings, Screensaver, Fonts, Dictionaries, Sync, Articles, Connection, KindleReady)
+    private val keys = listOf(Main, Setup, Settings, Extras, Screensaver, Fonts, Dictionaries, Sync, Articles, Connection, KindleReady)
 
     @Test
     fun allNavKeysAreSerializable() {
-        assertEquals(10, keys.size)
+        assertEquals(11, keys.size)
         keys.forEach { key -> assertNotNull(key.toString()) }
     }
 
     @Test
     fun routeCount_matchesScreens() {
-        // Main (tab shell) + Setup + Settings + Connection + Sync + 4 extras screens + KindleReady
-        assertEquals(10, keys.toSet().size)
+        // Main (tab shell) + Setup + Settings + Connection + Extras list + Sync + 3 extras screens + Articles + KindleReady
+        assertEquals(11, keys.toSet().size)
     }
 
     @Test

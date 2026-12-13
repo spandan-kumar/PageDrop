@@ -77,7 +77,7 @@ fun FontsScreen(
         ) {
             item {
                 Text(
-                    text = "Download open-source fonts tuned for e-ink and install them directly to your Kindle or KOReader.",
+                    text = "Download free fonts tuned for e-ink and install them on your Kindle for KOReader.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(bottom = 8.dp)
@@ -159,6 +159,11 @@ private fun FontCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        FontsViewModel.RESTART_HINT,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 fontState.font.url.isNotBlank() -> {

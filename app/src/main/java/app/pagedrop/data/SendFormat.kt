@@ -12,33 +12,87 @@ import javax.inject.Singleton
 
 /** What PageDrop does by default with formats it can convert (EPUB, PDF, TXT). Kindle-ready formats are never touched. */
 enum class SendFormatSetting {
-    /** Convert to a Kindle book (MOBI), so the stock reader and KOReader can both open it. */
+    /** Convert to Kindle format (MOBI), so the Kindle's own reader can open it too. */
     CONVERT,
 
-    /** Keep the original format: no conversion. */
+    /** Keep the original format: no conversion. Right for people who read in KOReader (EPUB stays EPUB). */
     KEEP_ORIGINAL,
 }
 
-/** The persisted "Send format" choice. Defaults to [SendFormatSetting.CONVERT]. */
+/**
+ * The persisted "Send format" choice.
+ *
+ * Nothing saved yet means the user never chose. A fresh install then defaults to [SendFormatSetting.KEEP_ORIGINAL],
+ * because most people with a jailbroken Kindle read in KOReader. An install updated from an earlier version keeps
+ * the old default, [SendFormatSetting.CONVERT], so books keep showing on the Kindle home screen. Either way
+ * [askWhereYouRead] stays true until the user answers "Where do you read?" or picks a format in Settings. The
+ * unanswered default is decided once, by [decideDefault] at the first start of this version (off the main thread),
+ * and stored, so later updates don't change it. An install restored from a backup looks fresh to the package
+ * manager, so a library that already has books or a Kindle that is already set up also counts as an existing user.
+ */
 @Singleton
-class SendFormatSettings internal constructor(private val prefs: SharedPreferences) {
+class SendFormatSettings internal constructor(
+    private val prefs: SharedPreferences,
+    /** True when this install was updated from an earlier version rather than installed fresh. */
+    private val isUpdatedInstall: () -> Boolean = { false },
+) {
     @Inject
     constructor(@ApplicationContext context: Context) :
-        this(context.getSharedPreferences("pagedrop_send_format", Context.MODE_PRIVATE))
+        this(context.getSharedPreferences("pagedrop_send_format", Context.MODE_PRIVATE), { isUpdatedInstall(context) })
 
     private val _format = MutableStateFlow(read())
     val format: StateFlow<SendFormatSetting> = _format.asStateFlow()
 
+    private val _askWhereYouRead = MutableStateFlow(prefs.getString(KEY, null) == null)
+    /** True until a Send format is saved: the first send asks "Where do you read?". */
+    val askWhereYouRead: StateFlow<Boolean> = _askWhereYouRead.asStateFlow()
+
     fun set(value: SendFormatSetting) {
         prefs.edit().putString(KEY, value.name).apply()
         _format.value = value
+        _askWhereYouRead.value = false
     }
 
+    /** "In KOReader" keeps books as they are; "On the Kindle home screen" converts them to Kindle format. */
+    fun answerWhereYouRead(inKoreader: Boolean) =
+        set(if (inKoreader) SendFormatSetting.KEEP_ORIGINAL else SendFormatSetting.CONVERT)
+
+    /** Sent without answering: the default in use is saved and the question isn't asked again. */
+    fun skipWhereYouRead() {
+        if (_askWhereYouRead.value) set(_format.value)
+    }
+
+    /** The saved choice, else the stored unanswered default, else the new-install default until [decideDefault] runs. */
     private fun read(): SendFormatSetting =
-        SendFormatSetting.entries.firstOrNull { it.name == prefs.getString(KEY, null) } ?: SendFormatSetting.CONVERT
+        saved(KEY) ?: saved(KEY_UNANSWERED_DEFAULT) ?: NEW_INSTALL_DEFAULT
+
+    private fun saved(key: String): SendFormatSetting? =
+        SendFormatSetting.entries.firstOrNull { it.name == prefs.getString(key, null) }
+
+    /**
+     * Decides, once, what an unanswered install uses: Convert for anyone who used PageDrop before this version
+     * (an update, or [existingUser]: books in the library or a Kindle set up), Keep for a new user. Blocking
+     * (package manager, database): call at app start off the main thread. Does nothing once decided or chosen.
+     */
+    suspend fun decideDefault(existingUser: suspend () -> Boolean) {
+        if (saved(KEY) != null || saved(KEY_UNANSWERED_DEFAULT) != null) return
+        val existing = runCatching(isUpdatedInstall).getOrDefault(false) || runCatching { existingUser() }.getOrDefault(false)
+        val decided = if (existing) SendFormatSetting.CONVERT else NEW_INSTALL_DEFAULT
+        prefs.edit().putString(KEY_UNANSWERED_DEFAULT, decided.name).apply()
+        if (saved(KEY) == null) _format.value = decided
+    }
 
     private companion object {
         const val KEY = "send_format"
+        const val KEY_UNANSWERED_DEFAULT = "unanswered_default"
+        val NEW_INSTALL_DEFAULT = SendFormatSetting.KEEP_ORIGINAL
+
+        /** An update keeps firstInstallTime and moves lastUpdateTime; a fresh install has them equal. */
+        @Suppress("DEPRECATION")
+        fun isUpdatedInstall(context: Context): Boolean {
+            val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            return info.firstInstallTime != info.lastUpdateTime
+        }
     }
 }
 

@@ -11,7 +11,7 @@ object KindleDelete {
     const val THUMBNAILS_DIR = "/mnt/us/system/thumbnails"
 
     private val ROOTS = listOf(HOME_DIR, KOREADER_DIR)
-    private val BOOK_EXTENSIONS = setOf("azw", "azw3", "mobi", "prc", "pdf", "epub", "txt")
+    private val BOOK_EXTENSIONS = setOf("azw", "azw3", "mobi", "prc", "pdf", "epub", "txt", "fb2", "cbz", "djvu")
     private val THUMBNAIL_ID = Regex("^[A-Za-z0-9_-]{1,64}$")
 
     /** Wraps [text] in single quotes for `sh`, escaping embedded single quotes as `'\''`. */

@@ -32,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,6 +53,17 @@ fun ArticlesScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     var urlInput by remember { mutableStateOf("") }
+    var fromShare by remember { mutableStateOf(false) }
+
+    // A link shared from another app is filled in; nothing is sent until the user taps Send to Kindle.
+    val sharedLink by viewModel.pendingSharedLink.collectAsStateWithLifecycle()
+    LaunchedEffect(sharedLink) {
+        sharedLink?.let {
+            urlInput = it
+            fromShare = true
+            viewModel.takeSharedLink(it)
+        }
+    }
 
     Scaffold(
         modifier = modifier.posterBackground(),
@@ -80,25 +92,35 @@ fun ArticlesScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Text(
-                text = "Paste a URL to extract the article, convert it to MOBI, and send it straight to your Kindle.",
+                text = "Paste a link to a web article. PageDrop turns it into a Kindle book (Kindle format, MOBI) and " +
+                    "sends it to your Kindle. It opens on the Kindle home screen and in KOReader.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             OutlinedTextField(
                 value = urlInput,
-                onValueChange = { urlInput = it },
-                label = { Text("Article URL") },
+                onValueChange = { urlInput = it; fromShare = false },
+                label = { Text("Article link") },
                 placeholder = { Text("https://example.com/article") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
                 enabled = !state.isProcessing
             )
 
+            if (fromShare && !state.isProcessing) {
+                Text(
+                    "Shared from another app. Check the link, then tap Send to Kindle.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
             Button(
                 onClick = {
-                    viewModel.extractAndSend(urlInput)
+                    viewModel.extractAndSend(urlInput.trim())
                     urlInput = ""
+                    fromShare = false
                 },
                 enabled = urlInput.isNotBlank() && !state.isProcessing,
                 modifier = Modifier.fillMaxWidth(),
@@ -115,7 +137,7 @@ fun ArticlesScreen(
                 } else {
                     Icon(Icons.Default.RssFeed, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Extract & Send")
+                    Text("Send to Kindle")
                 }
             }
 

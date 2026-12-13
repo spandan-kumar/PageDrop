@@ -24,11 +24,10 @@ class KindleModelRegistryTest {
     }
 
     @Test
-    fun defaultModel_isPaperwhite1() {
-        assertEquals(
-            "Kindle Paperwhite 1 (2012)",
-            KindleModelRegistry.defaultModel().name
-        )
+    fun models_haveUniqueNames() {
+        // The picker shows names; with no default model, every choice must be distinguishable.
+        val names = KindleModelRegistry.models.map { it.name }
+        assertEquals(names.size, names.toSet().size)
     }
 
     @Test

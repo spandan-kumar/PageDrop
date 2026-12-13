@@ -57,6 +57,7 @@
         <li>An Android phone, Android 8 or newer, for PageDrop. Any phone works for the manual way.</li>
         <li>The phone and the Kindle on the same Wi-Fi.</li>
       </ul>
+      <p>PageDrop is confirmed on a 2012 Kindle Paperwhite and reported working on a Kindle 5. It talks to KOReader over SSH, so other jailbroken Kindles, newer ones included, should work too. See the <a href="../models/">models</a>.</p>
       <p>Still on a stock Kindle and don't want to jailbreak? Use USB and Calibre instead. See <a href="../old-kindle/#options">your options</a>.</p>
     </section>
 
@@ -67,8 +68,8 @@
         <div><h3>Turn on KOReader's SSH server</h3><p>On the Kindle, open KOReader, then Tools (the cog) → Network → SSH server. On older KOReader versions it's under Tools → More tools. It only runs while KOReader is open.</p></div>
         <div><h3>Install PageDrop</h3><p>Install it from <a href="https://f-droid.org/packages/app.pagedrop/">F-Droid</a>. Or download the APK from <a href="https://github.com/spandan-kumar/PageDrop/releases/latest">GitHub Releases</a>, or add <code>https://github.com/spandan-kumar/PageDrop</code> to Obtainium. The two kinds of build are signed differently, so one can't update over the other.</p></div>
         <div><h3>Find your Kindle</h3><p>In PageDrop, tap Find my Kindle. It looks for KOReader on your network. You can also type the Kindle's IP address.</p></div>
-        <div><h3>Find a book</h3><p>Search Project Gutenberg, Standard Ebooks, the Internet Archive or your own OPDS catalogs. Or share a file to PageDrop from any app on your phone.</p></div>
-        <div><h3>Send it</h3><p>PageDrop converts it if the Kindle can't read it as is, writes the title, author and cover into the file, and copies it over Wi-Fi. It shows up on the Kindle home screen and in KOReader's library.</p></div>
+        <div><h3>Pick a book</h3><p>Share a file to PageDrop from any app on your phone, or pick one. Or search Project Gutenberg, Standard Ebooks, the Internet Archive or your own OPDS catalogs with the phone's keyboard.</p></div>
+        <div><h3>Send it</h3><p>PageDrop converts it if the Kindle can't read it as is, writes the title, author and cover into the file, and copies it over Wi-Fi. It lands in KOReader's library. Formats the Kindle's own reader opens (MOBI, AZW, PDF, TXT) show on the home screen too; an EPUB kept as is shows in KOReader only.</p></div>
       </div>
       <h3>About conversion</h3>
       <p>By default, a book that needs converting goes to PageDrop's conversion server, after PageDrop asks, and is deleted about 24 hours later. One switch in Settings keeps everything on the phone. <a href="https://github.com/spandan-kumar/PageDrop/blob/main/docs/PRIVACY.md">Every host PageDrop contacts, listed</a>.</p>
@@ -85,7 +86,7 @@
         <li>Connect to the Kindle's IP address on port <code>2222</code>, user <code>root</code>. In KOReader's SSH menu, either turn on "Login without password" or set up key login (the menu says where the key goes).</li>
         <li>Copy books into <code>/mnt/us/documents</code>.</li>
       </ul>
-      <p>That's all PageDrop does underneath. What you give up: finding books, converting EPUB for the Kindle's own reader, and fixing titles and covers are on you.</p>
+      <p>That's all PageDrop does underneath. What you give up: converting EPUB for the Kindle's own reader, fixing titles and covers, and finding books are on you.</p>
       <div class="warn"><strong>Heads up</strong>With "Login without password" on, anyone on your Wi-Fi can log in to the Kindle while the SSH server is running. Turn it off when you're done, or use a key.</div>
       <h3>No phone at all</h3>
       <p>KOReader can also browse OPDS catalogs and download books right on the Kindle. It works. Typing searches on an e-ink keyboard is the price.</p>

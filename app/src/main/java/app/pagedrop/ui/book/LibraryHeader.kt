@@ -5,6 +5,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -43,9 +44,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import app.pagedrop.data.DefaultBookRepository
+import app.pagedrop.transfer.sftp.SendProgress
+import app.pagedrop.transfer.sftp.SendStep
 import app.pagedrop.ui.components.HairlineCard
 import app.pagedrop.ui.components.OverBackgroundSurfaceAlpha
-import app.pagedrop.ui.theme.BookSerif
 
 /** Hairline along the bottom edge, shown only while content is scrolled under the bar. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -170,40 +173,46 @@ internal fun NotConnectedBanner(onSetUp: () -> Unit, modifier: Modifier = Modifi
     }
 }
 
-/** Primary entry point: looks like a search field, opens the Find screen when tapped. */
+/**
+ * Secondary entry point to the Find screen: a compact, quiet search row. Sending a file you already have is the
+ * app's main action (bottom bar / empty state), so this stays smaller than a full search field.
+ */
 @Composable
 internal fun SearchEntryField(onClick: () -> Unit, modifier: Modifier = Modifier) {
     Surface(
         onClick = onClick,
-        modifier = modifier.fillMaxWidth().heightIn(min = 52.dp),
-        shape = MaterialTheme.shapes.small,
+        modifier = modifier.fillMaxWidth().heightIn(min = 40.dp),
+        shape = MaterialTheme.shapes.extraSmall,
         color = MaterialTheme.colorScheme.surface.copy(alpha = OverBackgroundSurfaceAlpha),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Row(
-            Modifier.padding(horizontal = 16.dp),
+            Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Icon(Icons.Outlined.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(
+                Icons.Outlined.Search,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Text(
-                "Search for a book to download…",
-                style = MaterialTheme.typography.bodyLarge.copy(fontFamily = BookSerif),
+                "Search free libraries…",
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
 }
 
-/** Status chip row, filter chips, List/Grid toggle and the "converting" strip. */
+/** Status chip row, search, filter chips, List/Grid toggle and the covers card. Sending/converting is in [SendStatusStrip]. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun LibraryHeader(
     kindleStatus: KindleStatus,
     filter: LibraryFilter,
     viewMode: LibraryViewMode,
-    isConverting: Boolean,
-    transferProgress: BookViewModel.TransferState.Progress?,
     onStatusClick: () -> Unit,
     onSetUp: () -> Unit,
     onFindBook: () -> Unit,
@@ -214,15 +223,16 @@ internal fun LibraryHeader(
     missingCovers: Int = 0,
     findingCovers: Boolean = false,
     onFindCovers: () -> Unit = {},
+    selectHint: String? = null,
 ) {
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (app.pagedrop.BuildConfig.SELF_UPDATE) app.pagedrop.ui.update.UpdatePromptCards()
-        SearchEntryField(onClick = onFindBook)
         KindleStatusChip(
             status = kindleStatus,
             onClick = if (kindleStatus == KindleStatus.NotConfigured) onSetUp else onStatusClick,
         )
         if (kindleStatus == KindleStatus.NotConfigured) NotConnectedBanner(onSetUp = onSetUp)
+        SearchEntryField(onClick = onFindBook)
 
         if (showControls) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -262,14 +272,12 @@ internal fun LibraryHeader(
             }
         }
 
-        if (transferProgress != null) {
-            HairlineCard(modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val noun = if (transferProgress.total == 1) "book" else "books"
-                    Text("Sending ${transferProgress.total} $noun…", style = MaterialTheme.typography.bodyMedium)
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(2.dp))
-                }
-            }
+        if (showControls && selectHint != null) {
+            Text(
+                selectHint,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
 
         if (showControls && (missingCovers > 0 || findingCovers)) {
@@ -298,11 +306,45 @@ internal fun LibraryHeader(
                 }
             }
         }
+    }
+}
 
-        if (isConverting) {
-            HairlineCard(modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Converting…", style = MaterialTheme.typography.bodyMedium)
+/** What the status strip says, or null when nothing is converting or sending. */
+internal data class SendStatus(val line: String, val detail: String?, val fraction: Float?)
+
+internal fun sendStatus(isConverting: Boolean, progress: SendProgress?): SendStatus? = when {
+    progress != null -> SendStatus(
+        line = progress.describe(),
+        detail = listOfNotNull(
+            progress.takeIf { it.step == SendStep.Sending && it.bytesTotal > 0 }
+                ?.let { "${DefaultBookRepository.formatFileSize(it.bytesSent)} of ${DefaultBookRepository.formatFileSize(it.bytesTotal)}" },
+            "Also converting a book…".takeIf { isConverting },
+        ).joinToString(" · ").ifBlank { null },
+        fraction = progress.fraction,
+    )
+    isConverting -> SendStatus("Converting to Kindle format…", null, null)
+    else -> null
+}
+
+/**
+ * One strip for everything in flight (converting, connecting, "Sending 2 of 5", refreshing the Kindle's library),
+ * pinned under the top bar so it never scrolls away. The bar fills in once there is something to count.
+ */
+@Composable
+internal fun SendStatusStrip(isConverting: Boolean, progress: SendProgress?, modifier: Modifier = Modifier) {
+    val status = sendStatus(isConverting, progress) ?: return
+    // Solid backdrop: the strip floats over the scrolling list, and the card itself is translucent.
+    Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)) {
+        HairlineCard(modifier = modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(status.line, style = MaterialTheme.typography.bodyMedium, maxLines = 2)
+                status.detail?.let {
+                    Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                val fraction = status.fraction
+                if (fraction != null) {
+                    LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth().height(2.dp))
+                } else {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(2.dp))
                 }
             }

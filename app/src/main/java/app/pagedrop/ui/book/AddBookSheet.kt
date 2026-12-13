@@ -85,7 +85,10 @@ internal fun AddBookSheet(
     pending: PendingAdd,
     serverConversionAvailable: Boolean,
     serverNoticeAnswered: Boolean = true,
-    sendFormatSetting: SendFormatSetting = SendFormatSetting.CONVERT,
+    sendFormatSetting: SendFormatSetting = SendFormatSetting.KEEP_ORIGINAL,
+    /** Ask "Where do you read?" once, in place of the keep/convert choice, before the first send. */
+    askWhereYouRead: Boolean = false,
+    onAnswerWhereYouRead: (inKoreader: Boolean) -> Unit = {},
     lookupState: BookViewModel.MetadataLookupState,
     selectedCoverUri: Uri?,
     onSearch: (String, String) -> Unit,
@@ -172,6 +175,8 @@ internal fun AddBookSheet(
                 serverNoticeAnswered = serverNoticeAnswered,
                 keepChosen = keepChosen,
                 onKeepChange = { keepOverride = it },
+                askWhereYouRead = askWhereYouRead && !pending.convertOnly,
+                onAnswerWhereYouRead = onAnswerWhereYouRead,
             )
 
             if (convert && serverConversionAvailable) {
@@ -230,13 +235,19 @@ private fun FormatDecision(
     serverNoticeAnswered: Boolean,
     keepChosen: Boolean,
     onKeepChange: (Boolean) -> Unit,
+    askWhereYouRead: Boolean = false,
+    onAnswerWhereYouRead: (Boolean) -> Unit = {},
 ) {
+    if (plan == AddPlan.Choice && askWhereYouRead) {
+        WhereYouReadQuestion(onAnswerWhereYouRead)
+        return
+    }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("How it will be added", style = MaterialTheme.typography.titleSmall)
         when (plan) {
-            AddPlan.KindleReady -> DecisionText("Kindle-ready — sent as is.")
+            AddPlan.KindleReady -> DecisionText("Kindle format (${format.uppercase()}): sent as is. Opens in the Kindle's own reader and in KOReader.")
             AddPlan.Convert -> {
-                DecisionText("Will be converted to a Kindle book.")
+                DecisionText("Will be converted to Kindle format (MOBI).")
                 DecisionNote(
                     when {
                         !serverConversionAvailable -> "Converted on this phone."
@@ -245,7 +256,10 @@ private fun FormatDecision(
                     }
                 )
             }
-            AddPlan.Other -> DecisionText("This format may not open on your Kindle. It will be sent as is.")
+            AddPlan.Other -> {
+                DecisionText("Sent as is, for KOReader.")
+                DecisionNote(otherFormatNote(format))
+            }
             AddPlan.Choice -> {
                 KeepChoiceRadios(format, keepChosen, onKeepChange)
                 if (!keepChosen) {
@@ -262,9 +276,38 @@ private fun FormatDecision(
     }
 }
 
+/** A format PageDrop can't convert: where it can be read. */
+internal fun otherFormatNote(format: String): String =
+    "KOReader opens ${format.uppercase()} and most other ebook files (EPUB, FB2, CBZ, DJVU). " +
+        "The Kindle’s own reader can’t, so it won’t show on the Kindle home screen."
+
+/**
+ * "Where do you read?", asked once in place of the keep/convert choice. The answer becomes the Send format
+ * setting (changeable in Settings and per book), and the choice below it appears with that default.
+ */
+@Composable
+internal fun WhereYouReadQuestion(onAnswer: (inKoreader: Boolean) -> Unit) {
+    Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("Where do you read your books?", style = MaterialTheme.typography.titleSmall)
+        DecisionNote("PageDrop asks once. You can change it later in Settings, or for any book.")
+        RadioRow(
+            selected = false,
+            onClick = { onAnswer(true) },
+            title = "In KOReader",
+            note = "Keep books as they are. EPUB stays EPUB, with its layout.",
+        )
+        RadioRow(
+            selected = false,
+            onClick = { onAnswer(false) },
+            title = "On the Kindle home screen",
+            note = "Convert them to Kindle format (MOBI) so the Kindle’s own reader can open them.",
+        )
+    }
+}
+
 /** One-line reason to keep each convertible format as is. */
 internal fun keepNote(format: String): String = when (format.uppercase()) {
-    "EPUB" -> "For KOReader. The Kindle’s own reader can’t open EPUB."
+    "EPUB" -> "Best for KOReader: keeps the book’s layout. Only the Kindle’s own reader can’t open EPUB."
     "PDF" -> "Best for scanned or illustrated PDFs."
     "TXT" -> "Plain text; opens on the Kindle and in KOReader."
     else -> "Sent without conversion."
@@ -283,8 +326,8 @@ internal fun KeepChoiceRadios(format: String, keep: Boolean, onKeepChange: (Bool
         RadioRow(
             selected = !keep,
             onClick = { onKeepChange(false) },
-            title = "Convert to Kindle format",
-            note = "Opens on the Kindle home screen and in KOReader.",
+            title = "Convert to Kindle format (MOBI)",
+            note = "Opens in the Kindle’s own reader and in KOReader. Complex layouts may be simplified.",
         )
     }
 }

@@ -126,3 +126,39 @@ private class FakeBookDao : BookDao {
 
     override suspend fun updateFileAndMetadata(uid: Int, fileName: String, filePath: String, fileSize: Long, title: String, author: String, coverPath: String?) {}
 }
+
+class BookRepositoryFormatsTest {
+    @org.junit.Test
+    fun koreaderFormatsAreKnown() {
+        org.junit.Assert.assertEquals("FB2", DefaultBookRepository.detectFormat("a.fb2"))
+        org.junit.Assert.assertEquals("CBZ", DefaultBookRepository.detectFormat("a.CBZ"))
+        org.junit.Assert.assertEquals("DJVU", DefaultBookRepository.detectFormat("a.djvu"))
+        org.junit.Assert.assertEquals("Comic.cbz", DefaultBookRepository.safeStoredFileName("Comic.cbz"))
+        org.junit.Assert.assertEquals("Scan.djvu", DefaultBookRepository.safeStoredFileName("Scan.djvu"))
+    }
+
+    @org.junit.Test
+    fun missingExtensionComesFromTheMimeType() {
+        org.junit.Assert.assertEquals("Book.azw3", DefaultBookRepository.withExtensionFromMime("Book", "application/x-mobi8-ebook"))
+        org.junit.Assert.assertEquals("Book.epub", DefaultBookRepository.withExtensionFromMime("Book.epub", "application/x-cbz"))
+        org.junit.Assert.assertEquals("Book", DefaultBookRepository.withExtensionFromMime("Book", "application/zip"))
+        org.junit.Assert.assertEquals("book.djvu", DefaultBookRepository.withExtensionFromMime(null, "image/vnd.djvu"))
+    }
+}
+
+class ShareFilterMimeTest {
+    /** Every ebook type the share filters advertise must be one the importer turns into a known format. */
+    @org.junit.Test
+    fun everyAdvertisedEbookTypeIsImportable() {
+        val manifest = java.io.File("src/main/AndroidManifest.xml").readText()
+        val advertised = Regex("android:mimeType=\"([^\"]+)\"").findAll(manifest).map { it.groupValues[1] }.toSet()
+        val generic = setOf("text/plain", "application/octet-stream")
+        (advertised - generic).forEach { mime ->
+            val ext = DefaultBookRepository.EXTENSION_FOR_MIME[mime]
+            org.junit.Assert.assertNotNull("$mime has no extension", ext)
+            org.junit.Assert.assertNotEquals(mime, "UNKNOWN", DefaultBookRepository.detectFormat("x.$ext"))
+            org.junit.Assert.assertTrue(mime, ext in DefaultBookRepository.LIBRARY_EXTENSIONS)
+        }
+        org.junit.Assert.assertFalse("zip can't be told apart from a non-book", "application/zip" in advertised)
+    }
+}

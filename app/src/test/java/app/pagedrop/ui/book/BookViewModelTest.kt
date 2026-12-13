@@ -21,6 +21,9 @@ import android.content.ContextWrapper
 import android.net.Uri
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import app.pagedrop.transfer.service.SendCoordinator
 import android.net.TestUri
 import app.pagedrop.share.PendingSharedFile
 import kotlinx.coroutines.Dispatchers
@@ -61,10 +64,21 @@ class BookViewModelTest {
     fun setUp() = Dispatchers.setMain(dispatcher)
 
     private val created = mutableListOf<BookViewModel>()
+    private val sendScopes = mutableListOf<CoroutineScope>()
+
+    /** The process-wide send owner, running jobs on the test dispatcher instead of WorkManager. */
+    private fun coordinator(repo: BookRepository, settings: KindleSettings): SendCoordinator {
+        val scope = CoroutineScope(SupervisorJob() + dispatcher).also { sendScopes += it }
+        return SendCoordinator.inProcess(repo, settings, scope)
+    }
+
+    private fun shareImports() =
+        app.pagedrop.share.ShareImports(CoroutineScope(SupervisorJob() + dispatcher).also { sendScopes += it })
 
     /** Every ViewModel is built here so no coroutine (or real socket/IO) outlives its test. */
     private fun newVm(context: Context, repo: BookRepository, settings: KindleSettings): BookViewModel =
-        BookViewModel(context, repo, settings, null, PendingSharedFile(), SendFormatSettings(NullSharedPreferences())).also {
+        BookViewModel(context, repo, settings, null, PendingSharedFile(), SendFormatSettings(NullSharedPreferences()), coordinator(repo, settings), shareImports()).also {
+            it.copySharedFn = { uris -> app.pagedrop.share.SharedCopies(uris, emptyList(), null) }
             it.ioDispatcher = dispatcher
             it.defaultDispatcher = dispatcher
             it.sftpTestConnection = { _, _, _, _ -> Result.failure(java.io.IOException("no network in tests")) }
@@ -77,6 +91,8 @@ class BookViewModelTest {
     fun tearDown() {
         created.forEach { it.viewModelScope.cancel() }
         created.clear()
+        sendScopes.forEach { it.cancel() }
+        sendScopes.clear()
         Dispatchers.resetMain()
     }
 
@@ -139,7 +155,6 @@ class BookViewModelTest {
         val b = Book(uid = 2, title = "B", author = "x", fileName = "b", filePath = "/b", format = "MOBI", fileSize = 1)
         repo.addBookToTest(a)
         repo.addBookToTest(b)
-        viewModel.queueForTransfer(a)
 
         viewModel.deleteBooks(listOf(a, b))
         advanceUntilIdle()
@@ -190,14 +205,219 @@ class BookViewModelTest {
     }
 
     @Test
-    fun failedSend_emitsOneShotEventAndMarksFailedIds() = runTest(dispatcher) {
+    fun failedSend_keepsTheFailureAndMarksFailedIds() = runTest(dispatcher) {
         val viewModel = newVm(ContextWrapper(null), FakeBookRepository(), KindleSettings())
         viewModel.sendBooks(listOf(book(5)))
 
         assertEquals(setOf(5), viewModel.failedIds.value)
         assertTrue(viewModel.sendingIds.value.isEmpty())
-        val event = viewModel.events.first()
-        assertTrue(event is BookViewModel.LibraryEvent.TransferFailed && event.books.map { it.uid } == listOf(5))
+        val failure = viewModel.sendFailure.value
+        assertNotNull(failure)
+        assertEquals(listOf(5), failure!!.books.map { it.uid })
+    }
+
+    @Test
+    fun connectionFailure_keepsTheCauseForTheExplanation() = runTest(dispatcher) {
+        val viewModel = busyViewModel(FakeBookRepository())
+        viewModel.hasPhoneKeyFn = { false }
+        val refused = java.net.ConnectException("Connection refused")
+        viewModel.sftpTestConnection = { _, _, _, _ -> Result.failure(refused) }
+        viewModel.sendBooks(listOf(book(5)))
+        advanceUntilIdle()
+
+        val failure = viewModel.sendFailure.value!!
+        assertTrue(failure.error.isConnectionProblem)
+        assertEquals(refused, failure.error.cause)
+        val text = sendFailureText(failure)
+        assertTrue(text.connection)
+        assertTrue(text.title, text.title.startsWith("Nothing is listening on port"))
+    }
+
+    @Test
+    fun copyFailure_isNotAConnectionProblem() = runTest(dispatcher) {
+        val viewModel = busyViewModel(FakeBookRepository())
+        viewModel.sftpTestConnection = { _, _, _, _ -> Result.success(Unit) }
+        viewModel.sftpTransfer = { _, _, _, _, _, _, _, _, _ -> Result.failure(java.io.FileNotFoundException("File not found: /f5")) }
+        viewModel.sendBooks(listOf(book(5)))
+        advanceUntilIdle()
+
+        val text = sendFailureText(viewModel.sendFailure.value!!)
+        assertFalse(text.connection)
+        assertEquals("A book's file is missing from this phone", text.title)
+        assertEquals("File not found: /f5", text.detail)
+    }
+
+    @Test
+    fun retry_sendsTheSameBooksAgain() = runTest(dispatcher) {
+        val repo = FakeBookRepository()
+        val viewModel = busyViewModel(repo)
+        viewModel.hasPhoneKeyFn = { false }
+        var attempts = 0
+        val sent = mutableListOf<List<Int>>()
+        viewModel.sftpTestConnection = { _, _, _, _ -> Result.success(Unit) }
+        viewModel.sftpTransfer = { books, _, _, _, _, _, _, _, progress ->
+            attempts++
+            sent += books.map { it.uid }
+            progress(app.pagedrop.transfer.sftp.SendProgress(app.pagedrop.transfer.sftp.SendStep.Sending, 0, books.size))
+            if (attempts == 1) Result.failure(java.net.SocketException("Broken pipe")) else Result.success(Unit)
+        }
+        viewModel.sendBooks(listOf(book(5), book(6)))
+        advanceUntilIdle()
+        assertNotNull(viewModel.sendFailure.value)
+
+        viewModel.retrySend()
+        assertNull(viewModel.sendFailure.value)
+        advanceUntilIdle()
+
+        assertEquals(listOf(listOf(5, 6), listOf(5, 6)), sent)
+        assertNull(viewModel.sendFailure.value)
+        assertEquals(BookViewModel.TransferState.Idle, viewModel.transferState.value)
+        assertTrue(viewModel.failedIds.value.isEmpty())
+        assertEquals(listOf(5, 6), repo.transferred)
+    }
+
+    @Test
+    fun progress_isPassedThroughAsStructuredSteps() = runTest(dispatcher) {
+        val viewModel = busyViewModel(FakeBookRepository())
+        viewModel.sftpTestConnection = { _, _, _, _ -> Result.success(Unit) }
+        val seen = mutableListOf<BookViewModel.TransferState>()
+        viewModel.sftpTransfer = { books, _, _, _, _, _, _, _, progress ->
+            progress(app.pagedrop.transfer.sftp.SendProgress(app.pagedrop.transfer.sftp.SendStep.Sending, 1, books.size, "B6", 50, 100))
+            seen += viewModel.transferState.value
+            Result.success(Unit)
+        }
+        viewModel.sendBooks(listOf(book(5), book(6)))
+        val first = viewModel.transferState.value as BookViewModel.TransferState.Progress
+        assertEquals(app.pagedrop.transfer.sftp.SendStep.Checking, first.progress.step)
+        advanceUntilIdle()
+
+        val during = seen.single() as BookViewModel.TransferState.Progress
+        assertEquals("Sending 2 of 2: B6", during.progress.describe())
+        assertEquals(0.75f, during.progress.fraction!!, 0.001f)
+    }
+
+    @Test
+    fun dismissSendFailure_clearsItAndTheQueue() = runTest(dispatcher) {
+        val viewModel = newVm(ContextWrapper(null), FakeBookRepository(), KindleSettings())
+        viewModel.sendBooks(listOf(book(5)))
+        viewModel.dismissSendFailure()
+        assertNull(viewModel.sendFailure.value)
+        assertEquals(BookViewModel.TransferState.Idle, viewModel.transferState.value)
+        assertTrue(viewModel.transferQueue.value.isEmpty())
+    }
+
+    @Test
+    fun sharedFiles_areAddedThenOfferedForSending() = runTest(dispatcher) {
+        val pending = PendingSharedFile()
+        val repo = FakeBookRepository()
+        val settings = KindleSettings().apply { host = "127.0.0.1" }
+        val viewModel = BookViewModel(
+            ContextWrapper(null), repo, settings, null, pending,
+            SendFormatSettings(NullSharedPreferences()), coordinator(repo, settings), shareImports(),
+        ).also {
+            it.copySharedFn = { uris -> app.pagedrop.share.SharedCopies(uris, emptyList(), null) }
+            it.ioDispatcher = dispatcher
+            it.defaultDispatcher = dispatcher
+            it.reachabilityCheck = { _, _ -> false }
+            it.sftpTestConnection = { _, _, _, _ -> Result.success(Unit) }
+            created += it
+        }
+        val sent = mutableListOf<List<Int>>()
+        viewModel.sftpTransfer = { books, _, _, _, _, _, _, _, _ -> sent += books.map { it.uid }; Result.success(Unit) }
+        viewModel.addSharedFilesFn = { uris ->
+            app.pagedrop.share.ShareHandler.ShareResult(uris.indices.map { book(it + 1) }, listOf("bad.epub: PageDrop couldn't add it."))
+        }
+        pending.offer(app.pagedrop.share.ShareHandler.Share.Files(listOf(TestUri("content://a/1"), TestUri("content://a/2"))))
+        // The visible Library screen hands the share over, then shows the result.
+        viewModel.importSharedFiles(viewModel.pendingSharedFiles.value)
+        advanceUntilIdle()
+        viewModel.shareImportResults.value.forEach(viewModel::showShareImportResult)
+
+        assertTrue(pending.files.value.isEmpty())
+        assertEquals(listOf(1, 2), viewModel.sharedToSend.value.map { it.uid })
+        assertEquals(BookViewModel.LibraryEvent.Message("bad.epub: PageDrop couldn't add it."), viewModel.events.first())
+        assertTrue(sent.isEmpty()) // nothing is sent before the user says so
+
+        viewModel.sendSharedBooks()
+        advanceUntilIdle()
+        assertTrue(viewModel.sharedToSend.value.isEmpty())
+        assertEquals(listOf(listOf(1, 2)), sent)
+    }
+
+    @Test
+    fun sharedFiles_areNotTakenByAViewModelOnItsOwn() = runTest(dispatcher) {
+        // A Library in an older PageDrop window must not take a share meant for the window on screen:
+        // only the visible screen hands it over.
+        val pending = PendingSharedFile()
+        val repo = FakeBookRepository()
+        val settings = KindleSettings()
+        BookViewModel(
+            ContextWrapper(null), repo, settings, null, pending,
+            SendFormatSettings(NullSharedPreferences()), coordinator(repo, settings), shareImports(),
+        ).also { it.ioDispatcher = dispatcher; it.defaultDispatcher = dispatcher; created += it }
+        pending.offer(app.pagedrop.share.ShareHandler.Share.Files(listOf(TestUri("content://a/1"), TestUri("content://a/2"))))
+        pending.offer(app.pagedrop.share.ShareHandler.Share.Text("a note"))
+        advanceUntilIdle()
+        assertEquals(2, pending.files.value.size)
+        assertEquals("a note", pending.text.value)
+    }
+
+    @Test
+    fun sharedFiles_areCopiedBeforeTheShareIsTaken_andFinishAfterBack() = runTest(dispatcher) {
+        val pending = PendingSharedFile()
+        val repo = FakeBookRepository()
+        val settings = KindleSettings()
+        val imports = shareImports()
+        val viewModel = BookViewModel(
+            ContextWrapper(null), repo, settings, null, pending,
+            SendFormatSettings(NullSharedPreferences()), coordinator(repo, settings), imports,
+        ).also { it.ioDispatcher = dispatcher; it.defaultDispatcher = dispatcher; created += it }
+        val uris = listOf<Uri>(TestUri("content://a/1"), TestUri("content://a/2"))
+        pending.offer(app.pagedrop.share.ShareHandler.Share.Files(uris))
+        val copied = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var pendingWhileCopying: List<Uri>? = null
+        viewModel.copySharedFn = { shared ->
+            pendingWhileCopying = pending.files.value
+            copied.await()
+            app.pagedrop.share.SharedCopies(shared.map { TestUri("file:///cache/" + it.toString().last()) }, listOf("bad.epub: PageDrop couldn't open it. Try sharing it again."), null)
+        }
+        val added = mutableListOf<List<Uri>>()
+        viewModel.addSharedFilesFn = { copies -> added += copies; app.pagedrop.share.ShareHandler.ShareResult(listOf(book(1)), emptyList()) }
+
+        viewModel.importSharedFiles(uris)
+        viewModel.importSharedFiles(uris) // the screen asks again after a rotation: not imported twice
+        advanceUntilIdle()
+        assertEquals(uris, pendingWhileCopying)
+        assertEquals(uris, pending.files.value) // not taken until copied
+
+        // Back: the activity finishes and the ViewModel is cleared; the import carries on.
+        viewModel.viewModelScope.cancel()
+        copied.complete(Unit)
+        advanceUntilIdle()
+
+        assertTrue(pending.files.value.isEmpty())
+        assertEquals(1, added.size)
+        assertTrue(added.single().all { it.toString().startsWith("file:///cache/") })
+        val result = imports.results.value.single() as app.pagedrop.share.ShareImportResult.Files
+        assertEquals(listOf(1), result.result.books.map { it.uid })
+        assertEquals(1, result.result.errors.size)
+    }
+
+    @Test
+    fun sharedFiles_justAddToLibrary_sendsNothing() = runTest(dispatcher) {
+        val viewModel = busyViewModel(FakeBookRepository())
+        var transfers = 0
+        viewModel.sftpTransfer = { _, _, _, _, _, _, _, _, _ -> transfers++; Result.success(Unit) }
+        viewModel.addSharedFilesFn = { app.pagedrop.share.ShareHandler.ShareResult(listOf(book(1), book(2)), emptyList()) }
+        viewModel.importSharedFiles(listOf(TestUri(), TestUri()))
+        advanceUntilIdle()
+        viewModel.shareImportResults.value.forEach(viewModel::showShareImportResult)
+
+        viewModel.keepSharedBooksInLibrary()
+        advanceUntilIdle()
+        assertTrue(viewModel.sharedToSend.value.isEmpty())
+        assertEquals(0, transfers)
+        assertEquals(BookViewModel.LibraryEvent.Message("2 books added to your library"), viewModel.events.first())
     }
 
     @Test
@@ -215,41 +435,6 @@ class BookViewModelTest {
     fun uiState_initiallyLoading() = runTest(dispatcher) {
         val viewModel = newVm(ContextWrapper(null), FakeBookRepository(), KindleSettings())
         assertEquals(LibraryUiState.Loading, viewModel.uiState.first())
-    }
-
-    @Test
-    fun transferQueue_toggleQueued_addsBook() = runTest(dispatcher) {
-        val repo = FakeBookRepository()
-        val viewModel = newVm(ContextWrapper(null), repo, KindleSettings())
-        val book = Book(uid = 1, title = "T", author = "A", fileName = "f.mobi", filePath = "/p/f.mobi", format = "MOBI", fileSize = 100)
-        repo.addBookToTest(book)
-
-        viewModel.toggleQueued(book)
-        val queue = viewModel.transferQueue.first()
-        assertEquals(1, queue.size)
-        assertEquals(1, queue[0].uid)
-    }
-
-    @Test
-    fun transferQueue_toggleQueued_removesBook() = runTest(dispatcher) {
-        val repo = FakeBookRepository()
-        val viewModel = newVm(ContextWrapper(null), repo, KindleSettings())
-        val book = Book(uid = 2, title = "T2", author = "A2", fileName = "f2.mobi", filePath = "/p/f2.mobi", format = "MOBI", fileSize = 200)
-        repo.addBookToTest(book)
-        viewModel.toggleQueued(book)
-        viewModel.toggleQueued(book)
-        val queue = viewModel.transferQueue.first()
-        assertEquals(0, queue.size)
-    }
-
-    @Test
-    fun isQueued_returnsTrueForQueuedBook() = runTest(dispatcher) {
-        val repo = FakeBookRepository()
-        val viewModel = newVm(ContextWrapper(null), repo, KindleSettings())
-        val book = Book(uid = 3, title = "T3", author = "A3", fileName = "f3.mobi", filePath = "/p/f3.mobi", format = "MOBI", fileSize = 300)
-        repo.addBookToTest(book)
-        viewModel.toggleQueued(book)
-        assertTrue(viewModel.isQueued(book))
     }
 
     // ── Metadata lookup ──
@@ -602,7 +787,8 @@ private class FakeBookRepository : BookRepository {
 
     override suspend fun markTransferred(uid: Int) {}
 
-    override suspend fun markTransferredBookIds(uids: List<Int>) {}
+    val transferred = mutableListOf<Int>()
+    override suspend fun markTransferredBookIds(uids: List<Int>) { transferred += uids }
 
     val dbOnly = mutableListOf<Triple<String, String, String?>>()
 

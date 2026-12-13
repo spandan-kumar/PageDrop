@@ -21,7 +21,11 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.ui.unit.dp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
@@ -31,6 +35,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.getValue
@@ -59,6 +66,7 @@ fun BookScreen(
     onOpenKindle: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenConnectionSetup: () -> Unit,
+    onOpenConnection: () -> Unit = onOpenConnectionSetup,
     onOpenArticle: () -> Unit,
     onOpenBookSources: () -> Unit = {},
     onOpenCatalog: (catalogId: String, feedUrl: String?) -> Unit = { _, _ -> },
@@ -68,7 +76,9 @@ fun BookScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val sendingIds by viewModel.sendingIds.collectAsStateWithLifecycle()
     val failedIds by viewModel.failedIds.collectAsStateWithLifecycle()
-    val isConverting by viewModel.isConverting.collectAsStateWithLifecycle()
+    val isConvertingBook by viewModel.isConverting.collectAsStateWithLifecycle()
+    val importingShares by viewModel.importingShares.collectAsStateWithLifecycle()
+    val isConverting = isConvertingBook || importingShares
     val coverSearchTried by viewModel.coverSearchTried.collectAsStateWithLifecycle()
     val findingCovers by viewModel.findingCovers.collectAsStateWithLifecycle()
     val conversionError by viewModel.conversionError.collectAsStateWithLifecycle()
@@ -76,6 +86,9 @@ fun BookScreen(
     val metadataLookupState by viewModel.metadataLookupState.collectAsStateWithLifecycle()
     val kindleStatus by viewModel.kindleStatus.collectAsStateWithLifecycle()
     val sendFormatSetting by viewModel.sendFormatSetting.collectAsStateWithLifecycle()
+    val askWhereYouRead by viewModel.askWhereYouRead.collectAsStateWithLifecycle()
+    val sendFailure by viewModel.sendFailure.collectAsStateWithLifecycle()
+    val sharedToSend by viewModel.sharedToSend.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -101,14 +114,28 @@ fun BookScreen(
         if (uri != null) coverUri = uri
     }
 
-    /** Opens the Add book sheet for a file the user picked or shared to PageDrop. */
-    fun startAdd(uri: Uri) {
-        val displayName = context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (nameIndex >= 0) cursor.getString(nameIndex) else null
-            } else null
-        } ?: uri.lastPathSegment ?: "Untitled"
+    val screenScope = rememberCoroutineScope()
+
+    /**
+     * Opens the Add book sheet for a file the user picked or shared to PageDrop. The file's name is read off the
+     * main thread; a file PageDrop may no longer open (an expired share) gives a plain message instead of a crash.
+     */
+    suspend fun startAdd(uri: Uri) {
+        val displayName = withContext(Dispatchers.IO) {
+            runCatching {
+                val name = context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (nameIndex >= 0) cursor.getString(nameIndex) else null
+                    } else null
+                }
+                DefaultBookRepository.withExtensionFromMime(name, runCatching { context.contentResolver.getType(uri) }.getOrNull())
+                    ?: uri.lastPathSegment ?: "Untitled"
+            }
+        }.getOrElse {
+            snackbarHostState.showSnackbar("Couldn't open that file. Try sharing or picking it again.")
+            return
+        }
         coverUri = null
         viewModel.clearMetadataLookup()
         pendingAdd = PendingAdd(
@@ -120,16 +147,33 @@ fun BookScreen(
     }
 
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri != null) startAdd(uri)
+        if (uri != null) screenScope.launch { startAdd(uri) }
     }
 
-    // A single file shared to PageDrop opens the same Add book sheet as picking one.
+    // A single file shared to PageDrop opens the same Add book sheet as picking one. Consuming the share changes
+    // this effect's key and cancels it, so the (suspending) name lookup runs in the screen's scope instead.
     val sharedUri by viewModel.pendingSharedUri.collectAsStateWithLifecycle()
     LaunchedEffect(sharedUri) {
         sharedUri?.let { uri ->
-            startAdd(uri)
             viewModel.consumeSharedUri(uri)
+            screenScope.launch { startAdd(uri) }
         }
+    }
+
+    // Several files or text shared to PageDrop. Collected only while this screen is visible, so an older PageDrop
+    // window left in the background never picks up a share meant for the one on screen.
+    val sharedFiles by viewModel.pendingSharedFiles.collectAsStateWithLifecycle()
+    LaunchedEffect(sharedFiles) {
+        if (sharedFiles.isNotEmpty()) viewModel.importSharedFiles(sharedFiles)
+    }
+    val sharedText by viewModel.pendingSharedText.collectAsStateWithLifecycle()
+    LaunchedEffect(sharedText) {
+        sharedText?.let { viewModel.importSharedText(it) }
+    }
+    // Results of those imports (they finish even if this screen was closed meanwhile).
+    val importResults by viewModel.shareImportResults.collectAsStateWithLifecycle()
+    LaunchedEffect(importResults) {
+        importResults.firstOrNull()?.let { viewModel.showShareImportResult(it) }
     }
     val launchAddBook = {
         filePicker.launch(
@@ -168,23 +212,6 @@ fun BookScreen(
                                 duration = SnackbarDuration.Long,
                             )
                             if (result == SnackbarResult.ActionPerformed) viewModel.removeOriginal(event.originalBookId)
-                        }
-                        is BookViewModel.LibraryEvent.TransferFailed -> {
-                            val error = event.error
-                            val result = snackbarHostState.showSnackbar(
-                                message = transferErrorMessage(error),
-                                actionLabel = if (error.isConnectionProblem) "Check connection" else "Retry",
-                                withDismissAction = true,
-                                duration = SnackbarDuration.Long,
-                            )
-                            if (result == SnackbarResult.ActionPerformed && !error.isConnectionProblem) {
-                                viewModel.sendBooks(event.books)
-                            } else {
-                                viewModel.dismissTransferResult()
-                                if (result == SnackbarResult.ActionPerformed) {
-                                    if (viewModel.kindleStatus.value == KindleStatus.NotConfigured) onOpenConnectionSetup() else onOpenKindle()
-                                }
-                            }
                         }
                     }
                 }
@@ -268,6 +295,8 @@ fun BookScreen(
             serverConversionAvailable = viewModel.isServerConversionAvailable,
             serverNoticeAnswered = viewModel.isUploadNoticeAnswered,
             sendFormatSetting = sendFormatSetting,
+            askWhereYouRead = askWhereYouRead,
+            onAnswerWhereYouRead = viewModel::answerWhereYouRead,
             lookupState = metadataLookupState,
             selectedCoverUri = coverUri,
             onSearch = viewModel::searchBookMetadata,
@@ -278,10 +307,43 @@ fun BookScreen(
                     ?.takeIf { coverUri == null && decision.coverUrl == null }
                     ?.let { Uri.fromFile(File(it)) }
                 val effectiveCover = coverUri ?: embeddedCover
+                // Added without answering "Where do you read?": keep the default in use and don't ask again.
+                if (askWhereYouRead && !pending.convertOnly &&
+                    addPlanFor(pending.format, viewModel.isServerConversionAvailable) == AddPlan.Choice
+                ) viewModel.skipWhereYouRead()
                 viewModel.confirmAdd(context, pending, decision, effectiveCover)
                 closeAddSheets()
             },
             onDismiss = ::closeAddSheets,
+        )
+    }
+
+    sendFailure?.let { failure ->
+        SendFailureDialog(
+            failure = failure,
+            onRetry = viewModel::retrySend,
+            onOpenSettings = {
+                viewModel.dismissSendFailure()
+                if (viewModel.kindleStatus.value == KindleStatus.NotConfigured) onOpenConnectionSetup() else onOpenConnection()
+            },
+            onDismiss = viewModel::dismissSendFailure,
+        )
+    }
+
+    if (sharedToSend.isNotEmpty()) {
+        val count = sharedToSend.size
+        AlertDialog(
+            onDismissRequest = viewModel::keepSharedBooksInLibrary,
+            shape = MaterialTheme.shapes.small,
+            title = { Text(if (count == 1) "Send it to your Kindle?" else "Send $count books to your Kindle?") },
+            text = {
+                Text(
+                    if (count == 1) "“${sharedToSend.first().title}” is in your library now."
+                    else "They are in your library now."
+                )
+            },
+            confirmButton = { TextButton(onClick = viewModel::sendSharedBooks) { Text("Send") } },
+            dismissButton = { TextButton(onClick = viewModel::keepSharedBooksInLibrary) { Text("Just add to library") } },
         )
     }
 
@@ -377,6 +439,50 @@ fun BookScreen(
 
 private fun Set<Int>.toggle(id: Int): Set<Int> = if (id in this) this - id else this + id
 
-private fun transferErrorMessage(error: BookViewModel.TransferState.Error): String =
-    if (error.isConnectionProblem) "Can’t reach your Kindle."
-    else "Couldn’t send to Kindle. ${error.message.lineSequence().first().take(80)}"
+/**
+ * Why a send failed and what to do: a plain title and one-line fix, with Retry for every kind of failure.
+ * Connection problems also offer Connection settings; the technical detail is there, but only on request.
+ */
+@Composable
+private fun SendFailureDialog(
+    failure: BookViewModel.SendFailure,
+    onRetry: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val text = sendFailureText(failure)
+    var showDetail by remember(failure) { mutableStateOf(false) }
+    val count = failure.books.size
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = MaterialTheme.shapes.small,
+        title = { Text(text.title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    if (count == 1) "“${failure.books.first().title}” wasn’t sent." else "$count books weren’t sent.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(text.fix)
+                text.detail?.let { detail ->
+                    if (showDetail) {
+                        Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        TextButton(onClick = { showDetail = true }, contentPadding = PaddingValues(0.dp)) {
+                            Text("Show details")
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onRetry) { Text("Retry") } },
+        dismissButton = {
+            if (text.connection) {
+                TextButton(onClick = onOpenSettings) { Text("Connection settings") }
+            } else {
+                TextButton(onClick = onDismiss) { Text("Close") }
+            }
+        },
+    )
+}

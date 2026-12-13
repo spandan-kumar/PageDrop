@@ -10,6 +10,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlinx.coroutines.runBlocking
 
 class SendFormatTest {
     private fun decide(
@@ -125,8 +126,85 @@ class SendFormatTest {
 
     // ── Setting persistence ──
 
-    @Test fun settingDefaultsToKindleFormat() {
-        assertEquals(CONVERT, SendFormatSettings(NullSharedPreferences()).format.value)
+    @Test fun newInstallDefaultsToKoreaderAndAsksWhereYouRead() {
+        val settings = SendFormatSettings(NullSharedPreferences())
+        assertEquals(KEEP_ORIGINAL, settings.format.value)
+        assertEquals(true, settings.askWhereYouRead.value)
+    }
+
+    /** What PageDrop does at app start, off the main thread. */
+    private fun started(prefs: NullSharedPreferences, updated: Boolean, existing: Boolean = false) =
+        SendFormatSettings(prefs, isUpdatedInstall = { updated }).also { runBlocking { it.decideDefault { existing } } }
+
+    @Test fun updatedInstallThatNeverChoseKeepsConvertingUntilItAnswers() {
+        val prefs = NullSharedPreferences()
+        val settings = started(prefs, updated = true)
+        assertEquals(CONVERT, settings.format.value)
+        assertEquals(true, settings.askWhereYouRead.value)
+        // Still the old default on the next start, until the question is answered.
+        assertEquals(CONVERT, SendFormatSettings(prefs).format.value)
+
+        settings.answerWhereYouRead(inKoreader = true)
+        assertEquals(KEEP_ORIGINAL, started(prefs, updated = true).format.value)
+    }
+
+    @Test fun freshInstallDefaultsToKeepAndALaterUpdateDoesNotChangeIt() {
+        val prefs = NullSharedPreferences()
+        assertEquals(KEEP_ORIGINAL, started(prefs, updated = false).format.value)
+        // The default was decided on the first start; updating the app later doesn't flip it to Convert.
+        assertEquals(KEEP_ORIGINAL, started(prefs, updated = true, existing = true).format.value)
+    }
+
+    @Test fun restoredFromBackupWithBooksOrAKindleCountsAsAnExistingUser() {
+        // A restore looks like a fresh install to the package manager.
+        assertEquals(CONVERT, started(NullSharedPreferences(), updated = false, existing = true).format.value)
+    }
+
+    @Test fun updatedInstallSkippingTheQuestionSavesConvert() {
+        val prefs = NullSharedPreferences()
+        started(prefs, updated = true).skipWhereYouRead()
+        val again = started(prefs, updated = false)
+        assertEquals(CONVERT, again.format.value)
+        assertEquals(false, again.askWhereYouRead.value)
+    }
+
+    @Test fun answeringWhereYouReadSetsTheDefaultOnce() {
+        val prefs = NullSharedPreferences()
+        val koreader = SendFormatSettings(prefs)
+        koreader.answerWhereYouRead(inKoreader = true)
+        assertEquals(KEEP_ORIGINAL, koreader.format.value)
+        assertEquals(false, koreader.askWhereYouRead.value)
+
+        val homeScreen = SendFormatSettings(NullSharedPreferences())
+        homeScreen.answerWhereYouRead(inKoreader = false)
+        assertEquals(CONVERT, homeScreen.format.value)
+
+        // Asked once: the next start remembers the answer.
+        assertEquals(false, SendFormatSettings(prefs).askWhereYouRead.value)
+    }
+
+    @Test fun existingSavedFormatIsKeptAndNotAsked() {
+        val prefs = NullSharedPreferences()
+        prefs.edit().putString("send_format", "CONVERT").apply()
+        val settings = SendFormatSettings(prefs)
+        assertEquals(CONVERT, settings.format.value)
+        assertEquals(false, settings.askWhereYouRead.value)
+        settings.skipWhereYouRead() // nothing to skip
+        assertEquals(CONVERT, settings.format.value)
+    }
+
+    @Test fun skippingTheQuestionSavesTheKoreaderDefault() {
+        val prefs = NullSharedPreferences()
+        SendFormatSettings(prefs).skipWhereYouRead()
+        val again = SendFormatSettings(prefs)
+        assertEquals(KEEP_ORIGINAL, again.format.value)
+        assertEquals(false, again.askWhereYouRead.value)
+    }
+
+    @Test fun choosingInSettingsAlsoAnswersTheQuestion() {
+        val settings = SendFormatSettings(NullSharedPreferences())
+        settings.set(CONVERT)
+        assertEquals(false, settings.askWhereYouRead.value)
     }
 
     @Test fun settingPersists() {

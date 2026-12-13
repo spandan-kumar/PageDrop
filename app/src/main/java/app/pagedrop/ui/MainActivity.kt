@@ -21,14 +21,16 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
-import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
-import app.pagedrop.data.BookRepository
-import app.pagedrop.server.PageDropApiClient
 import app.pagedrop.server.ServerUploadConsent
 import app.pagedrop.share.PendingSharedFile
 import app.pagedrop.share.ShareHandler
+import app.pagedrop.transfer.service.SendCoordinator
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.launch
 import app.pagedrop.ui.connection.HostKeyChangedDialog
 import app.pagedrop.ui.settings.ServerUploadNotice
 import app.pagedrop.ui.theme.MyApplicationTheme
@@ -41,23 +43,19 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import dagger.hilt.android.AndroidEntryPoint
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
 
-    @Inject lateinit var bookRepository: BookRepository
-    @Inject lateinit var pageDropApiClient: PageDropApiClient
     @Inject lateinit var pendingSharedFile: PendingSharedFile
     @Inject lateinit var serverUploadConsent: ServerUploadConsent
-    @Inject lateinit var sendFormatSettings: app.pagedrop.data.SendFormatSettings
+    @Inject lateinit var sendCoordinator: SendCoordinator
 
+    // Sends work the same either way; the answer only decides whether progress and results show as notifications.
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { /* granted — notifications will work */ }
+    ) { }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
@@ -68,7 +66,12 @@ class MainActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
 
-        requestNotificationPermission()
+        // Asked at the first send, when the reason is obvious, and only once.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                sendCoordinator.sendRequested.collect { requestNotificationPermissionOnce() }
+            }
+        }
 
         setContent {
             MyApplicationTheme {
@@ -83,7 +86,8 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        handleIntent(intent)
+        // A recreated activity (rotation, dark mode) still holds the old share intent: don't add it twice.
+        if (savedInstanceState == null) handleIntent(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -91,38 +95,27 @@ class MainActivity : ComponentActivity() {
         handleIntent(intent)
     }
 
+    /**
+     * Shares are only handed over here; the screens that deal with them (Library, Send article) do the work in
+     * their ViewModels, so nothing outlives this activity or runs on an unscoped coroutine.
+     */
     private fun handleIntent(intent: Intent) {
-        val action = intent.action
-        if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE && action != Intent.ACTION_VIEW) return
-
-        // One shared file goes through the Library's Add book sheet (metadata lookup, cover, confirm).
-        ShareHandler.singleSharedFile(intent)?.let { uri ->
-            pendingSharedFile.offer(uri)
-            return
-        }
-
-        CoroutineScope(Dispatchers.Main).launch {
-            val result = ShareHandler.processSendIntent(intent, application, bookRepository, pageDropApiClient, sendFormatSettings.format.value)
-            if (result.successCount > 0) {
-                Toast.makeText(
-                    this@MainActivity,
-                    "${result.successCount} book${if (result.successCount != 1) "s" else ""} added",
-                    Toast.LENGTH_SHORT
-                ).show()
-            }
-            result.errors.forEach { error ->
-                Toast.makeText(this@MainActivity, error, Toast.LENGTH_LONG).show()
-            }
-        }
+        // Reopened from Recents: the old share intent comes back, and its file access has usually expired.
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        ShareHandler.classify(intent)?.let { pendingSharedFile.offer(it) }
     }
 
-    private fun requestNotificationPermission() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
-                != PackageManager.PERMISSION_GRANTED
-            ) {
-                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            }
-        }
+    private fun requestNotificationPermissionOnce() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
+        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        if (prefs.getBoolean(KEY_ASKED, false)) return
+        prefs.edit().putBoolean(KEY_ASKED, true).apply()
+        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    private companion object {
+        const val PREFS = "notifications"
+        const val KEY_ASKED = "permission_asked"
     }
 }

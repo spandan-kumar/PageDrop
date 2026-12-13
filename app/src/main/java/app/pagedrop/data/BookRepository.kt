@@ -154,8 +154,37 @@ class DefaultBookRepository @Inject constructor(
             "epub" to "EPUB",
             "txt" to "TXT",
             "azw" to "AZW",
-            "kfx" to "KFX"
+            "kfx" to "KFX",
+            // Sent as is: KOReader opens these; the Kindle's own reader doesn't.
+            "fb2" to "FB2",
+            "cbz" to "CBZ",
+            "djvu" to "DJVU",
         )
+
+        /**
+         * Ebook MIME types the share/open filters accept, and the extension each one means. Used when a provider's
+         * display name has no usable extension, so the file still gets the right format.
+         */
+        internal val EXTENSION_FOR_MIME: Map<String, String> = mapOf(
+            "application/epub+zip" to "epub",
+            "application/pdf" to "pdf",
+            "text/plain" to "txt",
+            "application/x-mobipocket-ebook" to "mobi",
+            "application/vnd.amazon.ebook" to "azw",
+            "application/x-mobi8-ebook" to "azw3",
+            "application/x-fictionbook+xml" to "fb2",
+            "application/vnd.comicbook+zip" to "cbz",
+            "application/x-cbz" to "cbz",
+            "image/vnd.djvu" to "djvu",
+        )
+
+        /** [displayName] with an extension from [mimeType] added when it has no known one ("Book" + EPUB = "Book.epub"). */
+        internal fun withExtensionFromMime(displayName: String?, mimeType: String?): String? {
+            val ext = displayName?.substringAfterLast('.', "")?.lowercase().orEmpty()
+            if (ext in LIBRARY_EXTENSIONS) return displayName
+            val fromMime = mimeType?.lowercase()?.let { EXTENSION_FOR_MIME[it] } ?: return displayName
+            return "${displayName?.takeIf { it.isNotBlank() } ?: "book"}.$fromMime"
+        }
 
         /** Extensions a stored library file may keep; any other extension from a provider's name is dropped. */
         internal val LIBRARY_EXTENSIONS: Set<String> =
@@ -633,16 +662,12 @@ class DefaultBookRepository @Inject constructor(
      * Queries the content resolver for the display name of a URI.
      */
     private fun getDisplayName(context: Context, uri: Uri): String? {
-        context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (nameIndex >= 0) {
-                    return cursor.getString(nameIndex)
-                }
-            }
-        }
-        // Fallback to last path segment
-        return uri.lastPathSegment
+        val name = context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+            val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (nameIndex >= 0 && cursor.moveToFirst()) cursor.getString(nameIndex) else null
+        } ?: uri.lastPathSegment // Fallback to last path segment
+        val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull()
+        return withExtensionFromMime(name, mime)
     }
 
     /**

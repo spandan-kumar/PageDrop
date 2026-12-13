@@ -8,7 +8,7 @@ It does connect to other machines to do its job. This page lists every host Page
 
 PageDrop scans your phone's Wi-Fi network for your Kindle and connects to KOReader's SSH server. Books, covers, fonts, dictionaries and screensavers go to the Kindle over SFTP. Reading the Kindle's library, deleting books and importing KOReader highlights and reading progress use the same connection.
 
-This traffic stays on your local network. The Kindle's address and SSH password are stored on your phone.
+This traffic stays on your local network. The Kindle's address and SSH password are stored on your phone. Sends keep running in the background as an Android foreground service, with a notification for progress, sent and failed. PageDrop asks for the notification permission at your first send; if you refuse, sends still work without the notifications. The highlights screen only shows what it reads from the Kindle; nothing is saved on the phone.
 
 ## Hosts PageDrop contacts
 
@@ -18,7 +18,6 @@ Only the hosts in the first group are contacted by default as you use the app. T
 
 - **The PageDrop conversion server (Supabase)**, at `bzvvpwykluklvvjyzytn.supabase.co`, run by PageDrop's developer. Builds made with your own server URL talk to your server instead; builds made with no server URL never contact one.
 
-<!-- Retention and quota wording below is true once fix/server-launch-hardening is deployed. -->
 
 While the server switch is on:
 
@@ -76,7 +75,7 @@ The "Get your Kindle ready" walkthrough opens pages on [kindlemodding.org](https
 Search results can show website shortcuts. They do nothing until you tap one. Then the site opens in PageDrop's built-in browser, which is a WebView with JavaScript switched on, and the site sees you as any browser would.
 
 - Global Grey (through a Google search, so `google.com` sees the query), ePustakalay (only while India · Hindi & Urdu is on), the Brazilian open-access repositories (SciELO Brasil, Redalyc, BDTD, Portal Domínio Público, Biblioteca Brasiliana USP and Lume/UFRGS; only while Brazil · Portuguese is on), and, when a built-in source above can't be searched, its website (for example ManyBooks, Faded Page, Hindwi or Rekhta)
-- Anna's Archive and OceanofPDF, only if you switch on "Show shadow-library search shortcuts" in Settings → Book sources (off by default)
+- Anna's Archive and OceanofPDF, only if you switch on "Shadow-library shortcuts" in Settings → Book sources (off by default)
 
 Cookies from the sites you visit are stored in the app's browser. When you download a book from a site you are browsing, PageDrop sends that site's cookies with the download request to the same site. Clearing PageDrop's app data (Android Settings → Apps → PageDrop → Storage) removes them.
 

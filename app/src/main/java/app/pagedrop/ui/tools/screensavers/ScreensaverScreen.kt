@@ -51,6 +51,10 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import coil.compose.AsyncImage
 import app.pagedrop.tools.screensavers.KindleModelRegistry
+import app.pagedrop.ui.shell.HairlineCard
+import app.pagedrop.ui.tools.ExtrasErrors
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.platform.LocalUriHandler
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -61,7 +65,7 @@ fun ScreensaverScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    var selectedModelName by remember { mutableStateOf(KindleModelRegistry.defaultModel().name) }
+    val uriHandler = LocalUriHandler.current
     var modelDropdownExpanded by remember { mutableStateOf(false) }
 
     val imagePicker = rememberLauncherForActivityResult(
@@ -97,9 +101,16 @@ fun ScreensaverScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Text(
-                text = "Pick an image, choose your Kindle model, and we'll crop, resize, and convert to grayscale before uploading to LinkSS.",
+                text = "Pick a picture and your Kindle model. PageDrop crops it, resizes it and makes it grayscale, " +
+                    "then puts it in the screensaver folder on your Kindle.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            HackStatusCard(
+                status = state.hackStatus,
+                onCheckAgain = viewModel::checkKindle,
+                onOpenGuide = { uriHandler.openUri(SCREENSAVER_GUIDE_URL) }
             )
 
             OutlinedButton(
@@ -128,7 +139,7 @@ fun ScreensaverScreen(
                     onClick = { modelDropdownExpanded = true },
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(selectedModelName)
+                    Text(state.selectedModel?.name ?: "Choose your Kindle model")
                 }
                 DropdownMenu(
                     expanded = modelDropdownExpanded,
@@ -138,13 +149,20 @@ fun ScreensaverScreen(
                         DropdownMenuItem(
                             text = { Text("${model.name} (${model.width}×${model.height})") },
                             onClick = {
-                                selectedModelName = model.name
                                 viewModel.selectModel(model)
                                 modelDropdownExpanded = false
                             }
                         )
                     }
                 }
+            }
+
+            if (state.imageBytes != null && state.selectedModel == null) {
+                Text(
+                    text = "Choose your Kindle model so the picture fits its screen.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
 
             state.processedImage?.let { processed ->
@@ -157,7 +175,7 @@ fun ScreensaverScreen(
 
             Button(
                 onClick = { viewModel.uploadScreensaver() },
-                enabled = state.processedImage != null && !state.isUploading,
+                enabled = state.canUpload,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp)
             ) {
@@ -188,6 +206,57 @@ fun ScreensaverScreen(
                     color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.Medium
                 )
+            }
+        }
+    }
+}
+
+private const val SCREENSAVER_GUIDE_URL = "https://kindlemodding.org/"
+
+/** Result of looking for the screensaver hack's folder; upload stays off unless it's [HackStatus.Installed]. */
+@Composable
+private fun HackStatusCard(
+    status: ScreensaverViewModel.HackStatus,
+    onCheckAgain: () -> Unit,
+    onOpenGuide: () -> Unit
+) {
+    when (status) {
+        ScreensaverViewModel.HackStatus.Installed -> return
+        ScreensaverViewModel.HackStatus.Checking -> Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+            Text("Checking your Kindle…", style = MaterialTheme.typography.bodySmall)
+        }
+        else -> HairlineCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                when (status) {
+                    ScreensaverViewModel.HackStatus.Missing -> {
+                        Text(
+                            "Custom screensavers need the screensaver hack (LinkSS) installed on your Kindle.",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            "PageDrop didn't find its folder on your Kindle. Install the hack first, then check again.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick = onOpenGuide) { Text("How to install it") }
+                            TextButton(onClick = onCheckAgain) { Text("Check again") }
+                        }
+                    }
+                    ScreensaverViewModel.HackStatus.NoKindle -> Text(
+                        ExtrasErrors.NO_KINDLE,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    is ScreensaverViewModel.HackStatus.Unreachable -> {
+                        Text(status.message, style = MaterialTheme.typography.bodyMedium)
+                        TextButton(onClick = onCheckAgain) { Text("Check again") }
+                    }
+                    else -> Unit
+                }
             }
         }
     }

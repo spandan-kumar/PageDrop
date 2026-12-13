@@ -114,7 +114,7 @@ fun ConnectionScreen(
                 if (result.isSuccess) {
                     ResultBanner(true, "Connected", "PageDrop can reach your Kindle.")
                 } else {
-                    val hint = ConnectionHints.explain(result.exceptionOrNull(), state.testedPort)
+                    val hint = ConnectionHints.explain(result.exceptionOrNull(), state.testedPort, hasPhoneKey = state.keyFingerprint != null)
                     ResultBanner(false, hint.title, hint.fix)
                 }
             }
@@ -181,7 +181,7 @@ private fun KeyLoginSection(
                     "Keep \"Login without password\" on until this works."
             )
             is ConnectionViewModel.KeyLoginResult.Failed -> {
-                val hint = ConnectionHints.explain(result.error, port)
+                val hint = ConnectionHints.explain(result.error, port, hasPhoneKey = fingerprint != null)
                 ResultBanner(false, hint.title, hint.fix)
             }
             null -> {}

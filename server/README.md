@@ -281,7 +281,7 @@ requests cannot overshoot the limit and a refused request is not counted.
 
 Poll `GET /rest/v1/jobs?id=eq.{jobId}` via Supabase PostgREST.
 
-The app uses the Supabase Kotlin SDK to query job status directly.
+The app has no Supabase SDK. It calls this endpoint directly with OkHttp.
 
 ## Limits
 
@@ -430,8 +430,10 @@ to `ebook-convert` and applies them again to the finished book with
 
 When a field is missing, the app parses embedded data and filename hints, then
 looks up the ISBN first or normalized title plus author second. It uses catalog
-APIs rather than scraping arbitrary web pages: Google Books is the primary
-candidate source and Open Library fills cover or identifier gaps. The app shows
+APIs rather than scraping arbitrary web pages: Open Library is always asked, and
+Google Books is an optional extra source (Settings → Book details). Google Books
+starts on, except in builds made with `-PPAGEDROP_GOOGLE_BOOKS_DEFAULT=false` (the
+F-Droid build), where it starts off. The app shows
 candidate editions and the user must select one or edit the details manually;
 low-confidence data is never silently applied.
 

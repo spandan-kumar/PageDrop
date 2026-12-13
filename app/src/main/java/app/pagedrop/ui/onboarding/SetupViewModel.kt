@@ -8,14 +8,18 @@ import app.pagedrop.transfer.discovery.DiscoveredDevice
 import app.pagedrop.transfer.discovery.KindleDiscovery
 import app.pagedrop.transfer.discovery.ScanEvent
 import app.pagedrop.transfer.sftp.KindleSftpClient
+import app.pagedrop.transfer.ssh.KindleSsh
 import app.pagedrop.ui.connection.ConnectionHints
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 @HiltViewModel
@@ -36,7 +40,13 @@ class SetupViewModel @Inject constructor(
         val devices: List<DiscoveredDevice> = emptyList(),
         val isTesting: Boolean = false,
         val testSuccess: Boolean? = null,
-        val testHint: ConnectionHints.Hint? = null
+        val testHint: ConnectionHints.Hint? = null,
+        /** Save is testing the connection before it stores anything. */
+        val isSaving: Boolean = false,
+        /** Save's connection test failed: the screen asks "Save anyway" or "Fix it". */
+        val saveProblem: ConnectionHints.Hint? = null,
+        /** The settings are stored; the screen moves on. */
+        val saved: Boolean = false,
     ) {
         val canSave get() = host.isNotBlank() && port.toIntOrNull() != null
     }
@@ -61,6 +71,16 @@ class SetupViewModel @Inject constructor(
     }
 
     private var scanJob: Job? = null
+
+    /** Blocking work (Keystore) runs here; tests replace it with their test dispatcher. */
+    internal var ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+
+    /** SSH login check, replaceable in tests so no socket is opened. */
+    internal var connectionTest: suspend (String, Int, String, String) -> Result<Unit> =
+        { host, port, user, pass -> KindleSftpClient.testConnection(host, port, user, pass) }
+
+    /** Whether this phone has a login key for the Kindle (changes the advice for a rejected login). */
+    internal var hasPhoneKey: () -> Boolean = { runCatching { KindleSsh.clientKeyFingerprint() != null }.getOrDefault(false) }
 
     fun updateHost(value: String) = _state.update { it.copy(host = value.trim(), testSuccess = null, testHint = null) }
     fun updatePort(value: String) = _state.update { it.copy(port = value, testSuccess = null, testHint = null) }
@@ -98,7 +118,7 @@ class SetupViewModel @Inject constructor(
                 _state.update { it.copy(isScanning = false, scanFinished = true, scanProgress = 1f) }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                _state.update { it.copy(isScanning = false, scanError = "Scan failed: ${e.localizedMessage}") }
+                _state.update { it.copy(isScanning = false, scanError = SCAN_FAILED) }
             }
         }
     }
@@ -117,20 +137,56 @@ class SetupViewModel @Inject constructor(
     fun testConnection() {
         viewModelScope.launch {
             _state.update { it.copy(isTesting = true, testSuccess = null, testHint = null) }
-            val s = _state.value
-            val port = s.port.toIntOrNull() ?: DEFAULT_PORT
-            val result = KindleSftpClient.testConnection(s.host, port, s.username, s.password)
-            _state.update {
-                it.copy(
-                    isTesting = false,
-                    testSuccess = result.isSuccess,
-                    testHint = result.exceptionOrNull()?.let { e -> ConnectionHints.explain(e, port) }
-                )
+            val hint = runTest()
+            _state.update { it.copy(isTesting = false, testSuccess = hint == null, testHint = hint) }
+        }
+    }
+
+    /** Runs the connection test on the typed details; null means it worked, else what went wrong. */
+    private suspend fun runTest(): ConnectionHints.Hint? {
+        val s = _state.value
+        val port = s.port.toIntOrNull() ?: DEFAULT_PORT
+        val result = connectionTest(s.host.trim(), port, s.username.ifBlank { "root" }, s.password)
+        val error = result.exceptionOrNull() ?: return null
+        val hasKey = withContext(ioDispatcher) { hasPhoneKey() }
+        return ConnectionHints.explain(error, port, hasKey)
+    }
+
+    /**
+     * Save: test the connection first. If it works the details are stored; if not, [SetupState.saveProblem]
+     * explains why and the user picks [saveAnyway] or [fixIt]. A test that already passed on these details counts.
+     */
+    fun saveChecked() {
+        val s = _state.value
+        if (!s.canSave || s.isSaving) return
+        if (s.testSuccess == true) {
+            commit()
+            return
+        }
+        _state.update { it.copy(isSaving = true, saveProblem = null) }
+        viewModelScope.launch {
+            val hint = runTest()
+            if (hint == null) {
+                _state.update { it.copy(isSaving = false, testSuccess = true, testHint = null) }
+                commit()
+            } else {
+                _state.update { it.copy(isSaving = false, testSuccess = false, testHint = hint, saveProblem = hint) }
             }
         }
     }
 
-    fun save() {
+    /** Store the details although the test failed (the Kindle may just be asleep). */
+    fun saveAnyway() = commit()
+
+    /** Close the "couldn't connect" question and let the user change the details. */
+    fun fixIt() = _state.update { it.copy(saveProblem = null) }
+
+    private fun commit() {
+        save()
+        _state.update { it.copy(saveProblem = null, saved = true) }
+    }
+
+    internal fun save() {
         val s = _state.value
         kindleSettings.host = s.host.trim()
         kindleSettings.port = s.port.toIntOrNull() ?: DEFAULT_PORT
@@ -145,5 +201,9 @@ class SetupViewModel @Inject constructor(
 
     override fun onCleared() {
         scanJob?.cancel()
+    }
+
+    internal companion object {
+        const val SCAN_FAILED = "Couldn't finish looking for your Kindle. Check this phone is on Wi-Fi and try again, or type the address below."
     }
 }

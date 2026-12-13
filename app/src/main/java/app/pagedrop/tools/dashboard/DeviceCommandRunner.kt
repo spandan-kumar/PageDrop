@@ -132,7 +132,7 @@ object DeviceCommandRunner {
         "for d in $BOOK_FOLDERS; do",
         "  [ -d \"\$d\" ] || continue",
         "  find \"\$d\" -maxdepth 2 -type f \\( -iname '*.azw*' -o -iname '*.mobi' -o -iname '*.pdf' " +
-            "-o -iname '*.epub' -o -iname '*.txt' -o -iname '*.prc' \\) 2>/dev/null | while read -r f; do",
+            "-o -iname '*.epub' -o -iname '*.txt' -o -iname '*.prc' -o -iname '*.fb2' -o -iname '*.cbz' -o -iname '*.djvu' \\) 2>/dev/null | while read -r f; do",
         "    case \"\$f\" in *.sdr/*) continue;; esac",
         "    echo \"FILE|\$(wc -c < \"\$f\" | tr -d ' ')|\$f\"",
         "  done",
@@ -281,14 +281,6 @@ object DeviceCommandRunner {
             description = "Restarts the Kindle UI / Java framework. Screen will flash briefly.",
             command = "restart framework",
             dangerous = true
-        ),
-        RepairRecipe(
-            id = "fix_whispernet_sync",
-            name = "Fix WhisperSync/Sync Errors",
-            description = "Clears sync cache and restarts communication services.",
-            command = "rm -rf /var/local/keystore /var/local/cc.db 2>/dev/null; " +
-                    "restart todo 2>/dev/null; " +
-                    "lipc-set-prop com.lab126.whispernet enable 1 2>/dev/null"
         ),
         RepairRecipe(
             id = "fix_jailbreak",

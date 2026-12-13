@@ -98,6 +98,7 @@ internal fun LibraryScreenContent(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             containerColor = Color.Transparent,
             topBar = {
+              Column {
                 if (selectionMode) {
                     SelectionTopBar(
                         selectedCount = selectedIds.size,
@@ -109,6 +110,13 @@ internal fun LibraryScreenContent(
                 } else {
                     LibraryTopBar(onOpenSettings = actions.onOpenSettings, scrollBehavior = scrollBehavior)
                 }
+                // Pinned under the bar, so progress stays in view while the list scrolls.
+                SendStatusStrip(
+                    isConverting = isConverting,
+                    progress = transferProgress?.progress,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+              }
             },
             bottomBar = {
                 if (selectionMode) {
@@ -151,8 +159,6 @@ internal fun LibraryScreenContent(
                                 kindleStatus = kindleStatus,
                                 filter = filter,
                                 viewMode = viewMode,
-                                isConverting = isConverting,
-                                transferProgress = transferProgress,
                                 onStatusClick = actions.onStatusClick,
                                 onSetUp = actions.onSetUp,
                                 onFindBook = actions.onFindBook,
@@ -161,9 +167,11 @@ internal fun LibraryScreenContent(
                                 modifier = Modifier.padding(horizontal = 16.dp),
                                 showControls = false,
                             )
+                            // The empty state carries all the add actions, so the bottom bar stays hidden here.
                             EmptyLibraryState(
                                 onAddBook = actions.onAddBook,
                                 onFindBook = actions.onFindBook,
+                                onOpenArticle = actions.onOpenArticle,
                                 modifier = Modifier.weight(1f).fillMaxWidth(),
                             )
                         }
@@ -185,8 +193,6 @@ internal fun LibraryScreenContent(
                                     kindleStatus = kindleStatus,
                                     filter = filter,
                                     viewMode = viewMode,
-                                    isConverting = isConverting,
-                                    transferProgress = transferProgress,
                                     onStatusClick = actions.onStatusClick,
                                     onSetUp = actions.onSetUp,
                                 onFindBook = actions.onFindBook,
@@ -195,6 +201,7 @@ internal fun LibraryScreenContent(
                                     missingCovers = missingCovers,
                                     findingCovers = findingCovers,
                                     onFindCovers = actions.onFindCovers,
+                                    selectHint = libraryHint(selectionMode, visible.size),
                                 )
                                 if (visible.isEmpty()) {
                                     Text(
@@ -245,13 +252,20 @@ internal fun LibraryScreenContent(
     }
 }
 
-/** "Add file" and "Send article" as a slim strip above the navigation, so they never cover book cards. */
+/** Tells people that press-and-hold selects books (the Kindle tab has the same hint); null when there's nothing to pick. */
+internal fun libraryHint(selectionMode: Boolean, visibleCount: Int): String? = when {
+    selectionMode -> "Tap books to add or remove them from the selection."
+    visibleCount >= 2 -> "Tap a book for details. Press and hold to select several."
+    else -> null
+}
+
+/** "Send a file" and "Send article" as a slim strip above the navigation, so they never cover book cards. */
 @Composable
 private fun AddBar(onAddBook: () -> Unit, onOpenArticle: () -> Unit) {
     Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)) {
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
-            AddBarAction("Add file", Icons.Outlined.Add, onAddBook, Modifier.weight(1f))
+            AddBarAction("Send a file", Icons.Outlined.Add, onAddBook, Modifier.weight(1f))
             VerticalDivider(Modifier.padding(vertical = 12.dp), color = MaterialTheme.colorScheme.outlineVariant)
             AddBarAction("Send article", Icons.Outlined.Link, onOpenArticle, Modifier.weight(1f))
         }

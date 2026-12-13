@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.LibraryBooks
 import androidx.compose.material.icons.filled.TabletAndroid
 import androidx.compose.material3.HorizontalDivider
@@ -30,33 +29,28 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.pagedrop.ui.book.BookScreen
 import app.pagedrop.ui.kindle.KindleScreen
-import app.pagedrop.ui.tools.ExtrasScreen
 
 private enum class Tab(val label: String, val icon: ImageVector) {
     Library("Library", Icons.Default.LibraryBooks),
     Kindle("Kindle", Icons.Default.TabletAndroid),
-    Extras("Extras", Icons.Default.Extension)
 }
 
-/** Library / Kindle / Extras tabs with a monochrome bottom bar. Sub-screens are pushed on top of this. */
+/** Library / Kindle tabs with a monochrome bottom bar. Sub-screens are pushed on top of this. */
 @Composable
 fun MainShell(
     onOpenSettings: () -> Unit,
     onOpenSetup: () -> Unit,
     onOpenConnection: () -> Unit,
     onOpenKindleReady: () -> Unit = {},
-    onOpenSync: () -> Unit,
+    onOpenExtras: () -> Unit,
     onOpenArticle: () -> Unit,
-    onOpenScreensaver: () -> Unit,
-    onOpenFonts: () -> Unit,
-    onOpenDictionaries: () -> Unit,
     onOpenBookSources: () -> Unit = {},
     onOpenCatalog: (catalogId: String, feedUrl: String?) -> Unit = { _, _ -> },
     shellViewModel: ShellViewModel = hiltViewModel(),
 ) {
     var tabIndex by rememberSaveable { mutableIntStateOf(0) }
-    val sharedUri by shellViewModel.pendingSharedUri.collectAsStateWithLifecycle()
-    LaunchedEffect(sharedUri) { if (sharedUri != null) tabIndex = Tab.Library.ordinal }
+    val libraryShare by shellViewModel.pendingLibraryShare.collectAsStateWithLifecycle(false)
+    LaunchedEffect(libraryShare) { if (libraryShare) tabIndex = Tab.Library.ordinal }
     val tab = Tab.entries[tabIndex]
 
     Column(Modifier.fillMaxSize()) {
@@ -68,24 +62,18 @@ fun MainShell(
                     onOpenKindle = { tabIndex = Tab.Kindle.ordinal },
                     onOpenSettings = onOpenSettings,
                     onOpenConnectionSetup = onOpenSetup,
+                    onOpenConnection = onOpenConnection,
                     onOpenArticle = onOpenArticle,
                     onOpenBookSources = onOpenBookSources,
                     onOpenCatalog = onOpenCatalog
                 )
                 Tab.Kindle -> KindleScreen(
                     onOpenSettings = onOpenSettings,
-                    onOpenSync = onOpenSync,
+                    onOpenExtras = onOpenExtras,
                     onOpenConnection = onOpenConnection,
                     onOpenSetup = onOpenSetup,
                     onOpenKindleReady = onOpenKindleReady,
                     onOpenInLibrary = { tabIndex = Tab.Library.ordinal }
-                )
-                Tab.Extras -> ExtrasScreen(
-                    onNavigateToScreensaver = onOpenScreensaver,
-                    onNavigateToFonts = onOpenFonts,
-                    onNavigateToDictionaries = onOpenDictionaries,
-                    onNavigateToArticles = onOpenArticle,
-                    onOpenSettings = onOpenSettings,
                 )
             }
         }

@@ -47,4 +47,36 @@ class DictionariesViewModelTest {
         val ds = DictionariesViewModel.DictState(dict = dict, error = "Extraction failed")
         assertEquals("Extraction failed", ds.error)
     }
+
+    @Test
+    fun install_uploadFails_returnsPlainError() = runTest {
+        val error = DictionariesViewModel.install(
+            port = 2222,
+            download = { Result.success(java.io.File("d")) },
+            upload = { Result.failure<Unit>(com.jcraft.jsch.JSchException("Auth fail")) }
+        )
+        assertTrue(error != null && error.contains("rejected the login"))
+    }
+
+    @Test
+    fun install_downloadFails_returnsError() = runTest {
+        var uploaded = false
+        val error = DictionariesViewModel.install(
+            port = 2222,
+            download = { Result.failure(IllegalStateException("Download failed: 500")) },
+            upload = { uploaded = true; Result.success(Unit) }
+        )
+        assertTrue(error != null)
+        assertFalse(uploaded)
+    }
+
+    @Test
+    fun install_success_returnsNull() = runTest {
+        val error = DictionariesViewModel.install(
+            port = 2222,
+            download = { Result.success(java.io.File("d")) },
+            upload = { Result.success(listOf("/mnt/us/koreader/data/dict/d")) }
+        )
+        assertNull(error)
+    }
 }
